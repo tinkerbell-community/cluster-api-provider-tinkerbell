@@ -674,6 +674,51 @@ When provisioning completes, CAPT sets the annotation
 determines that the machine is ready. Do not set or remove this annotation manually
 unless you are troubleshooting a stuck machine.
 
+##### Reuse an installed disk
+
+Deleting a machine powers its Hardware off, and the next machine on that Hardware is
+provisioned from scratch. For workers that come and go, `reuseInstalledImage` lets CAPT power
+the Hardware back on instead, when its disk still has what the new machine would install:
+
+```yaml
+# TinkerbellMachineTemplate spec.template.spec
+reuseInstalledImage: true
+---
+# TalosConfigTemplate spec.template.spec (CABPT v0.11 or later)
+resetOnDelete: true
+imageFactory: {}
+```
+
+CAPT knows nothing about the operating system, so it takes the bootstrap provider's word, given
+in two annotations on the Cluster API Machine:
+
+| Annotation | Set | Meaning |
+| --- | --- | --- |
+| `infrastructure.cluster.x-k8s.io/installed-image` | before the bootstrap data is ready | the image this machine's provisioning installs |
+| `infrastructure.cluster.x-k8s.io/reusable-image` | on a Machine being deleted | its disk was wiped of configuration and data, and still has this image installed |
+
+CABPT sets both for a worker whose TalosConfig has `resetOnDelete`: when the Machine is deleted
+it wipes Talos' STATE and EPHEMERAL partitions and shuts the node down, so the disk boots Talos
+with no configuration, which then fetches the new machine's from Tootles.
+
+- **At deletion:** when the Machine carries `reusable-image`, CAPT records the image and the
+  machine's address on the released Hardware
+  (`hardware.tinkerbell.org/capt-reusable-image`, `capt-reusable-address`). Without it, any
+  earlier record is removed.
+- **At the next machine:** CAPT powers the Hardware on with a bmc Job and marks the machine
+  provisioned, with an `InstalledImageReused` event and no Workflow, when all of these hold:
+  - the machine sets `reuseInstalledImage`;
+  - its Machine's `installed-image` equals the recorded image;
+  - it has the address the previous machine had;
+  - the Hardware has a BMC.
+- **Otherwise:** the machine is provisioned as usual and the record is removed, with an
+  `InstalledImageNotReused` event saying why. The same happens when the power-on Job fails.
+- **What is skipped:** the whole Workflow. Whatever your Tasks do besides writing the image,
+  such as writing Talos META, is not repeated; the disk keeps what the previous machine's
+  Workflow wrote. That is why the address must match.
+- **Do not edit the record by hand:** CAPT trusts it. Remove both annotations from a Hardware
+  whose disk you changed.
+
 For a complete working example including kube-vip, SSH keys, and kustomize overlays,
 see the [CAPT Playground templates](https://github.com/tinkerbell/playground/tree/main/capt/templates).
 

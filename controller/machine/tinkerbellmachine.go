@@ -172,6 +172,9 @@ func (r *TinkerbellMachineReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	}
 
 	if scope.MachineScheduledForDeletion() {
+		// Releasing the Hardware reads what the Machine says about its disk.
+		scope.machine = machine
+
 		return ctrl.Result{}, scope.DeleteMachineWithDependencies()
 	}
 

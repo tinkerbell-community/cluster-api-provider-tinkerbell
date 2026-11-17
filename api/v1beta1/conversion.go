@@ -151,6 +151,7 @@ func ConvertMachineToHub(src *TinkerbellMachine, dst *infrav2.TinkerbellMachine)
 		dst.Spec.Tasks = restored.Spec.Tasks
 		dst.Spec.References = restored.Spec.References
 		dst.Spec.Vars = restored.Spec.Vars
+		dst.Spec.ReuseInstalledImage = restored.Spec.ReuseInstalledImage
 		dst.Spec.TemplateRef = restored.Spec.TemplateRef
 		dst.Spec.AddressFromPool = restored.Spec.AddressFromPool
 	}
@@ -206,6 +207,7 @@ func ConvertMachineTemplateToHub(src *TinkerbellMachineTemplate, dst *infrav2.Ti
 		dst.Spec.Template.Spec.Tasks = restored.Spec.Template.Spec.Tasks
 		dst.Spec.Template.Spec.References = restored.Spec.Template.Spec.References
 		dst.Spec.Template.Spec.Vars = restored.Spec.Template.Spec.Vars
+		dst.Spec.Template.Spec.ReuseInstalledImage = restored.Spec.Template.Spec.ReuseInstalledImage
 		dst.Spec.Template.Spec.TemplateRef = restored.Spec.Template.Spec.TemplateRef
 		dst.Spec.Template.Spec.AddressFromPool = restored.Spec.Template.Spec.AddressFromPool
 	}

@@ -2286,3 +2286,43 @@ func Test_Machine_reconciliation_releases_the_ipam_claim_on_removal(t *testing.T
 		g.Expect(released.Spec.NetworkInterfaces[mac].IPAM).To(BeNil())
 	})
 }
+
+// The record of a reset disk comes from the owning Machine, which the reconciler must hand to
+// the deletion as it does to provisioning.
+func Test_Machine_reconciliation_records_a_reset_disk_on_removal(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	const image = "factory.talos.dev/metal-installer/abc:v1.14.4"
+
+	owner := validMachine(machineName, clusterNamespace, clusterName)
+	owner.Annotations = map[string]string{machine.MachineReusableImageAnnotation: image}
+
+	objects := []runtime.Object{
+		validTinkerbellMachine(tinkerbellMachineName, clusterNamespace, machineName, ""),
+		validCluster(clusterName, clusterNamespace),
+		validTinkerbellCluster(clusterName, clusterNamespace),
+		validHardware(hardwareName, uuid.New().String(), hardwareIP),
+		owner,
+		validSecret(machineName, clusterNamespace),
+	}
+
+	client := kubernetesClientWithObjects(t, objects)
+
+	_, err := reconcileMachineWithClient(client, tinkerbellMachineName, clusterNamespace)
+	g.Expect(err).NotTo(HaveOccurred())
+
+	ctx := context.Background()
+
+	tinkerbellMachine := &infrastructurev1.TinkerbellMachine{}
+	g.Expect(client.Get(ctx, types.NamespacedName{Name: tinkerbellMachineName, Namespace: clusterNamespace}, tinkerbellMachine)).To(Succeed())
+	g.Expect(client.Delete(ctx, tinkerbellMachine)).To(Succeed())
+
+	_, err = reconcileMachineWithClient(client, tinkerbellMachineName, clusterNamespace)
+	g.Expect(err).NotTo(HaveOccurred())
+
+	released := &tinkv2.Hardware{}
+	g.Expect(client.Get(ctx, types.NamespacedName{Name: hardwareName, Namespace: clusterNamespace}, released)).To(Succeed())
+	g.Expect(released.Annotations).To(HaveKeyWithValue(machine.HardwareReusableImageAnnotation, image))
+	g.Expect(released.Annotations).To(HaveKeyWithValue(machine.HardwareReusableAddressAnnotation, hardwareIP))
+}
