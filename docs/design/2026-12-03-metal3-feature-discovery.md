@@ -1,0 +1,474 @@
+# Metal3 feature discovery for the Tinkerbell stack
+
+| Field | Value |
+| --- | --- |
+| Status | Discovery. Nothing here is decided or scheduled. |
+| Date | 2026-12-03 |
+| Covers | Metal3: Cluster API Provider Metal3 (CAPM3), IP Address Manager (IPAM), Bare Metal Operator (BMO), Ironic Standalone Operator (IrSO), metal3-docs proposals. Ours: CAPT, the Tinkerbell fork (incl. Rufio, Smee, Tootles), CABPT, CACPPT, the runtime-extensions repo, the UniFi IPAM provider. |
+| Window | 2025-12-03 to 2026-12-03 ("the past year") |
+
+## Summary
+
+**What Metal3 shipped in the past year.** CAPM3 v1.12–v1.14 and BMO v0.12–v0.14 are released; CAPM3 v1.15 and BMO v0.15
+are in beta. The big themes:
+
+- CAPM3 moved to the Cluster API v1beta2 contract (v1.13, breaking) and built out failure domains: hosts mapped by label,
+  a Metal3DataTemplate per failure domain and `status.failureDomain` (v1.15 beta). It also gained custom metrics (v1.15
+  beta) and DNS servers from IPAM pools (v1.14). It still has **no in-place updates and no MachinePool support**.
+- BMO removed ironic-inspector and added three inspection modes, including **fast out-of-band Redfish inspection**
+  (v0.14). It also added host conditions, including a `Healthy` condition from BMC health, and a provisioning retry
+  limit, plus provisioner plugins and per-host OCI pull secrets. In beta: HostClaim multi-tenancy (alpha gate), **top-of-rack
+  switch configuration** (beta gate, off by default), servicing without a reboot, and a v1beta1 BareMetalHost API.
+- IPAM added a random allocation strategy and pool capacity status, and fixed several double-allocation bugs.
+- IrSO (six minors) added a Prometheus exporter, the Ironic networking service, multi-subnet DHCP, ingress and
+  Keepalived options. Ironic HA is still experimental.
+- Direction: multi-tenancy (HostClaim, per-tenant switch ports) and day-2 host operations (open proposals for
+  `HostOperation`, `HostBMCSettings`, `HostSerialConsole`, `FirmwareInventory`).
+
+**Cluster API features Metal3 has that our provider lacks:**
+
+1. Failure domains. CAPT reports none, so CACPPT, which already spreads control plane machines across failure domains,
+   has nothing to spread across.
+2. Infrastructure remediation: `Metal3Remediation` power-cycles a host before giving up and letting the owner replace
+   the Machine.
+3. Deprovision cleaning that can be set per template (`automatedCleaningMode`), plus node reuse. Ours exist only on
+   unreleased branches.
+4. Templated metadata and network data across several NICs and IP pools (`Metal3DataTemplate`). CAPT claims one address
+   for one NIC.
+5. Label sync from host to Node.
+6. Rich conditions and custom metrics. CAPT has two conditions and no custom metrics.
+7. Bounded automatic retry of a failed provisioning. CAPT stops with an error.
+
+**Where our stack is ahead:**
+
+- In-place updates. CABPT implements the CAPI in-place hooks and CAPT power-cycles a stalled update; CAPM3 re-images.
+- A remote Tinkerbell cluster.
+- Weighted hardware affinity.
+- User-defined provisioning Tasks.
+- More BMC types: Intel AMT, OpenBMC, ASRock Rack, Supermicro, Home Assistant and RPC.
+- Continuous out-of-band inventory.
+- A shipped serial console (SecondStar).
+- Per-host kernel arguments for the installer environment. Metal3's proposal for these is marked implemented, but the
+  code PR is still open.
+
+**Host-management features BMO/Ironic have that Tinkerbell lacks:**
+
+- A host lifecycle state machine with exclusive claiming.
+- Disk cleaning, RAID, BIOS settings and firmware updates, including on provisioned hosts ("servicing").
+- Desired power state and reboot requests on the host object.
+- BMC health as a condition, and BMC event subscriptions.
+- Secure boot, and switch-port configuration.
+- Provisioning concurrency and retry limits.
+- Detached and externally-provisioned hosts.
+
+**Recommended investigations, in order:**
+
+1. Failure domains in CAPT.
+2. Reboot-first remediation for MachineHealthChecks.
+3. Deprovision cleaning and node reuse: finish the two unreleased branches and add a generic wipe Task.
+4. Bounded re-provisioning after a failed Workflow, together with fixing Action retries.
+5. CAPT conditions and metrics.
+
+Section 6 has the full ranking and the features judged not worth pursuing.
+
+**Defects found while taking the inventory.** These are independent of Metal3 and worth fixing first:
+
+- Rufio never verifies BMC TLS certificates.
+- Workflow Action `retries` are dropped by the agent protocol.
+- The `tinkerbell.org/disabled` annotation is not enforced.
+- The UniFi IPAM provider never releases addresses.
+
+See section 7.
+
+## 1. Scope, sources and method
+
+| Repository | Commit read | Latest release | Commits in window |
+| --- | --- | --- | --- |
+| metal3-io/cluster-api-provider-metal3 | `68e705c8` (= v1.15.0-beta.1) | v1.14.3 | ~510 |
+| metal3-io/baremetal-operator | `124b89e8` | v0.14.3 (v0.15.0-beta.1) | ~640 |
+| metal3-io/ip-address-manager | `29564a6` | v1.14.3 | ~290 |
+| metal3-io/ironic-standalone-operator | `7953485` | v0.12.0 | ~310 |
+| metal3-io/metal3-docs | `c593819` | — | — |
+| tinkerbell-community/cluster-api-provider-tinkerbell (CAPT) | `37e1da8` | v0.11.0 | — |
+| tinkerbell-community/tinkerbell (fork) | `9fb07f46` | v0.28.8 | — |
+| sidero-community CABPT / CACPPT | `51d803e` / `ce86c62` | v0.11.0 / v0.11.1 | — |
+| tinkerbell-community/cluster-api-runtime-extensions-tinkerbell | `d22ba95` (branch `bmc-manager`) | v0.1.10 | — |
+| ubiquiti-community/cluster-api-ipam-provider-unifi | `1eda978` | v0.5.2 | — |
+
+Method: the source at those commits was read, together with release notes and pull requests (PR numbers below are in
+the respective Metal3 repository). Claims that rest on code were checked against it. Nothing was run. The ones that
+carry recommendations were re-checked by hand: CAPM3 has no product in-place path, and its remediation sequence; Rufio's
+TLS handling, the agent's retry handling and the unenforced annotation; and CAPT's handling of a failed Workflow.
+
+Limits: Metal3's roadmap board and community meeting notes could not be read, so "direction" comes from code, release
+notes and proposals only. v1.15 and v0.15 are betas and may change before release. Several of our own documents are
+stale (section 7), so our side was taken from code, not docs.
+
+## 2. How the two stacks line up
+
+| Layer | Metal3 | Ours |
+| --- | --- | --- |
+| CAPI infrastructure provider | CAPM3 (`Metal3Cluster`, `Metal3Machine`, `Metal3DataTemplate`, `Metal3Remediation`, …) | CAPT (`TinkerbellCluster`, `TinkerbellMachine` and templates) |
+| Bootstrap and control plane | CABPK + KCP (kubeadm) | CABPT + CACPPT (Talos) |
+| Host object | `BareMetalHost` + `HardwareData` (BMO) | `Hardware` v1alpha2 (inventory in `status.attributes`) |
+| Provisioning engine | Ironic, driving the ironic-python-agent (IPA) ramdisk | tink controller and server, `tink-agent` in HookOS/CaptainOS, Action images |
+| BMC control | Ironic drivers: Redfish family, iDRAC, iLO 5, IPMI | Rufio + bmclib: Redfish (gofish), IPMI, Intel AMT, Dell, Supermicro, ASRock Rack, OpenBMC, Lenovo, RPC, Home Assistant |
+| Boot services | Ironic httpd + dnsmasq, deployed by IrSO | Smee: DHCPv4/v6, TFTP, iPXE, UEFI HTTP boot, ISO patching, Raspberry Pi |
+| Instance data | Config drive written by Ironic | Tootles: EC2-style and NoCloud metadata |
+| Deployment | IrSO (`Ironic` CR) | One `tinkerbell` binary + Helm chart |
+| IPAM | Metal3 IPAM (own API and the CAPI IPAM contract) | CAPI IPAM contract; UniFi provider in practice |
+| Glue | none | runtime-extensions repo: ClusterClass variables and patches, teardown, janitor, BMC discovery, AMT |
+
+The main difference is the model. A `BareMetalHost` is declarative and driven through a state machine:
+
+> registering → inspecting → preparing → available → provisioning → provisioned → deprovisioning
+
+Its image, RAID, firmware and cleaning settings are fields that Ironic applies.
+
+A Tinkerbell `Hardware` has no lifecycle state. Everything that happens to a machine is a Workflow of container
+Actions, created by CAPT, by auto-enrollment or by hand. So Metal3 features of the form "a field that triggers an
+Ironic step" usually translate for us into "a Task, or a Rufio Job operation, that CAPT or Rufio runs at the right
+moment". Importing the state machine itself is not the goal.
+
+## 3. Metal3 in the past year
+
+### 3.1 CAPM3
+
+- **v1.12.0 (2025-12-19).** Most of this was merged before the window:
+  - failure domain support (#2764);
+  - pool chosen by annotation, `fromPoolAnnotation` (#2902);
+  - v1beta2 conditions (#2713, #2742);
+  - gateway from CAPI IPAM claims (#2755);
+  - CRD storage migration (#2909).
+- **v1.13.0 (2026-05-11), breaking:**
+  - v1beta2 API (#3110) and the CAPI v1beta2 contract (#3177);
+  - maps turned into lists in `Metal3DataTemplate` (#3209);
+  - `timeout` renamed to `timeoutSeconds` in remediation (#3206);
+  - the unhealthy annotation renamed to `capm3.metal3.io/unhealthy` (#3269);
+  - node reuse made deterministic (#3168);
+  - `fromBootMAC` (#3124);
+  - namespace isolation of secrets, data claims and host lookups (#3327, #3322, #3288).
+- **v1.14.0 (2026-09-09):**
+  - DNS servers from IP pools (#3534);
+  - block-move annotations for `clusterctl move` (#3459);
+  - legacy providerID removed (#3373);
+  - `Metal3DataTemplate.spec.clusterName` deprecated (#3520);
+  - MariaDB support dropped (#3591).
+- **v1.15.0 betas (2026-11-26, 2026-12-02):**
+  - custom Prometheus metrics (#3108);
+  - `Metal3DataTemplate` per failure domain (#3589);
+  - `status.failureDomain` (#3922);
+  - `--enable-failure-domain-fallback`, which defaults to true and is documented to flip to false next release;
+  - Machine address overrides from metadata (#3324).
+- **Still absent:** CAPI in-place updates. The only `CanUpdateMachine` handler is an SSH-based test extension
+  for e2e, and the product refuses to change the image of a provisioned host. Also absent are MachinePool and HostClaim
+  integration. An open bug lets CAPM3 take a host another consumer holds (#3189, #3516; fix #3432 open).
+
+### 3.2 BMO
+
+- **v0.12.0 (2025-12-17):**
+  - ironic-inspector removed (#2755);
+  - `spec.inspectionMode` (#2670);
+  - LLDP in `HardwareData` (#2752);
+  - namespace-scoped mode (#2529);
+  - non-Redfish iLO drivers removed (#2750).
+- **v0.13.0 (2026-05-08):**
+  - host conditions (#2945), including `Healthy` from BMC health (#3013);
+  - forced detach (#2955);
+  - per-host OCI pull secrets (#2745);
+  - multi-arch ramdisk selection (#2966);
+  - HostClaim CRD (#2856);
+  - iRMC removed and `spec.firmware` deprecated (#3034).
+- **v0.14.0 (2026-09-08):**
+  - **fast Redfish inspection** without booting a ramdisk (#3482);
+  - **provisioning retry limit**, default 5 (#3468);
+  - provisioner plugin system (#3166);
+  - `BareMetalSwitch` and `HostNetworkAttachment` CRDs (#3046, #3338);
+  - HostClaim controller (#3406).
+- **v0.15.0 betas:**
+  - `BareMetalHost`/`HardwareData` v1beta1 API with conversion (#3673, #3805), with many renames such as `online` →
+    `poweredOn`;
+  - top-of-rack switch configuration behind the `IronicNetworking` gate (beta, off by default; #3469, #3470, #3687);
+  - servicing without a reboot via the `service.metal3.io` annotation (#3799);
+  - accelerator inventory (#3601).
+- **Current CRD set:** `BareMetalHost`, `HardwareData`, `HostFirmwareSettings`, `FirmwareSchema`,
+  `HostFirmwareComponents`, `HostUpdatePolicy`, `BMCEventSubscription`, `PreprovisioningImage`, `DataImage`, `HostClaim`,
+  `HostDeployPolicy`, `HostNetworkAttachment`, `BareMetalSwitch`.
+- **Limits worth knowing:**
+  - Servicing (day-2 changes on a provisioned host) covers firmware settings and updates only. Changing a provisioned
+    host's image deprovisions and reprovisions it.
+  - Cleaning is `metadata` (partition tables) or `disabled`; there is no full or secure erase.
+  - Per-host ramdisk kernel arguments are still an open PR (#2576, since 2025-07).
+
+### 3.3 IPAM
+
+- **v1.13 (2026-05):** moved to the CAPI v1beta2 contract.
+- **v1.14 (2026-09):** random allocation strategy (#1359); validation of preallocations and requested IPs.
+- **v1.15 beta:** pool capacity in status (#1540).
+- **Patch releases:** several double-allocation fixes. The notes state that using both claim types on one pool is "not
+  production ready".
+- **API:** IPAM serves its own `IPPool`/`IPClaim`/`IPAddress` API and the CAPI `IPAddressClaim` contract from one
+  controller, so CAPT could use it unchanged.
+
+### 3.4 IrSO
+
+| Release | Additions |
+| --- | --- |
+| v0.7.0 (2025-12) | Prometheus exporter, custom CAs, container overrides |
+| v0.9.0 (2026-04) | BMC and trusted CA from a Secret or ConfigMap |
+| v0.10.0 (2026-06) | Ironic networking service (#566), ingress, Keepalived VIPs, reconcile events |
+| v0.11.0 (2026-08) | Multi-subnet DHCP (#673), external callback and image-server URLs |
+| v0.12.0 (2026-10) | Tolerations, trusted CA in the ramdisk downloader |
+
+- Each minor adds one Ironic release line and drops the oldest.
+- Upgrades with an external database run schema and data migration Jobs.
+- HA (a DaemonSet on control plane nodes with external MariaDB) is still experimental.
+- Nothing here maps to a gap for us. Our single binary and Helm chart do not need an operator.
+
+### 3.5 Proposals and direction
+
+| Proposal | Status at 2026-12-03 |
+| --- | --- |
+| Ironic standalone networking (switch ports, #586) | IrSO v0.10; BMO v0.15 beta behind a beta gate |
+| Out-of-band (fast) inspection (#687) | Released, BMO v0.14.0 |
+| `Metal3DataTemplate` per failure domain | CAPM3 v1.15.0-beta.1 |
+| IPPool random allocation (#679) | Released, IPAM v1.14.0 |
+| IrSO reconcile events (#672) | Released, IrSO v0.10.0 |
+| Node-specific ramdisk kernel args (#552) | Marked implemented, but the code PR (BMO #2576) is still open |
+| Open: `HostOperation` (#709), `HostBMCSettings` (#747), `HostSerialConsole` (#751), network multi-tenancy (#745), `FirmwareInventory` (#692), consumer-bound settings (#691), pre-boot file injection (#734), IPA from OCI (#712), control plane endpoint from an IPPool (#723) | Under review |
+
+Metal3 reached CNCF Incubation in August 2025, and graduation self-reviews exist from 2026. The open proposals point the
+same way as the releases:
+
+- multi-tenancy: claims, per-tenant networks, consumer-scoped settings;
+- imperative day-2 operations on hosts: reboot, rebuild, service, BMC settings, serial console.
+
+## 4. Cluster API layer: CAPM3 compared with ours
+
+"Ours" means CAPT plus whatever CABPT, CACPPT or the IPAM provider contribute.
+
+| Capability | CAPM3 | Ours | Gap |
+| --- | --- | --- | --- |
+| v1beta2 contract, conversion | Yes (v1.13+) | Yes (CAPT 0.7+) | — |
+| ClusterClass | Templates and an example ClusterClass | Templates; runtime-extensions repo adds variables and patches (unreleased) | — |
+| MachinePool | No | No infrastructure pool; CABPT updates MachinePool configs in place | — |
+| In-place updates | No (test extension only; image changes reprovision) | CABPT hooks: config apply, Talos upgrade, API server wait, MachinePool path; CAPT power-cycles a stalled update | **Ours ahead** |
+| Failure domains | Host label `infrastructure.cluster.x-k8s.io/failure-domain`, per-domain data template, `status.failureDomain`, strict mode coming | None in CAPT (CACPPT can spread, but receives no domains) | **Gap** |
+| Remediation | `Metal3Remediation`: power off, `out-of-service` taint or Node deletion with label backup, power on, retry, then hand to the owner | MachineHealthCheck deletes, then full reprovision; CACPPT replaces control plane machines | **Gap** |
+| Deprovision cleaning | `automatedCleaningMode` per template (`metadata`/`disabled`), fast-track | Hard power-off only; CABPT `resetOnDelete` (unreleased) | **Gap** (branches exist) |
+| Node reuse | `nodeReuse`: same host back to the same KCP or MachineDeployment | CAPT `reuseInstalledImage` (unreleased): skip the re-image entirely | Partial (unreleased) |
+| Host selection | `hostSelector` labels and expressions; `unhealthy` annotation excludes a host | Required selectors plus weighted preferences | Ours richer; no exclude marker |
+| Claim safety | Known host-stealing bug | Optimistic-lock claim (CAPT); but see the host-layer row on exclusivity | — |
+| Metadata and network data | `Metal3DataTemplate`: indexes, labels and annotations, several pools, bonds, VLANs, routes, DNS | One `IPAddressClaim`, one NIC; network config rendered by the `talosmeta` Action from Hardware fields | **Gap** for multi-NIC |
+| IPAM provider | Own API + CAPI contract; random allocation; capacity status | CAPI contract (any provider); UniFi provider with fixed-IP and DNS records, capacity status; **release is a no-op** | Defect (section 7) |
+| providerID on the Node | CAPM3 patches the Node when there is no cloud provider | `PROVIDER_ID` replaced in the user data; Talos sets it | — |
+| Host-to-Node label sync | Opt-in by prefix (`metal3.io/metal3-label-sync-prefixes`) | None | **Gap** |
+| Machine addresses | From NIC data, overridable from metadata | One `InternalIP` | Small gap |
+| Conditions | `AssociateBareMetalHost`, `Metal3DataReady`, … | `Paused`, `IPAddressClaimed` only | **Gap** |
+| Metrics | Custom Prometheus metrics (v1.15 beta) | controller-runtime defaults only | **Gap** |
+| Provisioning retry | BMO retries up to 5 times | Failed Workflow is a permanent reconcile error, no condition | **Gap** |
+| `clusterctl move` | Explicit block-move and pause annotations | Not specially handled; untested | Unknown |
+| Remote host inventory | Hosts must be in the management cluster | `--external-kubeconfig` remote Tinkerbell | **Ours ahead** |
+| Multi-tenancy | HostClaim (BMO, alpha), not wired into CAPM3 | None | Neither |
+
+## 5. Host layer: BMO and Ironic compared with Tinkerbell
+
+### 5.1 Lifecycle and safety
+
+| Capability | Metal3 | Tinkerbell fork |
+| --- | --- | --- |
+| Lifecycle state | 13 provisioning states, conditions (`Provisioned`, `Ready`, `Healthy`, …) | None on `Hardware`; implicit in Workflow state and netboot flags |
+| Exclusive consumer | `consumerRef`; the host is "in use" | Nothing stops two Workflows targeting one `Hardware`; CAPT's owner labels are a CAPT convention only |
+| Concurrency limit | `PROVISIONING_LIMIT` (20) for network-booted hosts | None |
+| Provisioning retry limit | `--max-provisioning-retries` (5) | None; Action `retries` silently dropped (section 7) |
+| Detach, externally provisioned, paused | Annotations and `spec.externallyProvisioned` | Workflow `disabled`, netboot `disabled`; `tinkerbell.org/disabled` not enforced |
+| Status backup for pivot | `baremetalhost.metal3.io/status` annotation | Not needed: inventory is re-collected |
+
+### 5.2 BMC and power
+
+| Capability | Metal3 | Tinkerbell fork |
+| --- | --- | --- |
+| BMC types | Redfish (PXE, virtual media, UEFI HTTP), iDRAC, iLO 5, IPMI | Broader: adds Intel AMT, OpenBMC, ASRock Rack, Supermicro, Lenovo, RPC webhook, Home Assistant |
+| Desired power state | `spec.online` / `poweredOn` reconciled continuously | Only one-shot Rufio Jobs; `PowerState` condition is observed |
+| Reboot request | `reboot.metal3.io[/client]` annotation, soft or hard | Create a Rufio Job by hand |
+| TLS verification | Verified unless `disableCertificateVerification` | **Never verified** (section 7) |
+| Credential change | Detected by Secret version, host re-registered | Not tracked |
+| BMC health | `Healthy` condition from BMC health | Component health collected in inventory, not surfaced as a condition |
+| BMC events | `BMCEventSubscription` (Redfish events to a webhook) | None |
+| BMC settings (users, NTP, LDAP) | Proposal #747 | None (bmclib has user management; Rufio does not call it) |
+| Serial console | Proposal #751, PR #3768 | **SecondStar** (IPMI SOL over SSH), shipped |
+
+### 5.3 Inspection and inventory
+
+The two are close to parity, and ours may be ahead.
+
+| Aspect | Metal3 | Tinkerbell fork |
+| --- | --- | --- |
+| Methods | In-band (IPA) or fast out-of-band Redfish | In-band (agent, ghw + LLDP) on every Workflow, plus out-of-band via bmclib |
+| Refresh | Inspection is a gating state | Refreshed periodically (24 h default) for any BMC bmclib can read |
+| Fields Metal3 adds | Accelerator inventory, InfiniBand IDs | GPU and PCI devices, SMART, storage controllers, PSUs, TPMs |
+
+### 5.4 Provisioning
+
+| Capability | Metal3 | Tinkerbell fork |
+| --- | --- | --- |
+| Image | First-class `image{url, checksum, format}`: raw, qcow2, live-iso, OCI with pull secret | Actions: `image2disk`, `oci2disk`, `qemuimg2disk`, `talos2disk`; checksum is the Action's business |
+| Root disk | `rootDeviceHints` (name, size, model, vendor, serial, WWN, rotational) | `storageDevices` list; Talos picks the disk via its install selector |
+| Boot mode | UEFI, legacy, UEFI Secure Boot | UEFI, BIOS; no secure boot handling |
+| Boot path | PXE/iPXE, virtual media, UEFI HTTP | Same, plus Raspberry Pi and PXELinux/u-boot netboot and patched ISOs |
+| Custom deploy | `customDeploy.method` | Tasks are already custom |
+| Ramdisk kernel args per host | Not implemented (#2576 open) | `instance.osie.kernelParams`, shipped |
+| Ramdisk network config | `PreprovisioningImage` + external image builder | DHCP reservations; static IPAM baked into the ISO |
+
+### 5.5 Disks, RAID, firmware and servicing
+
+| Capability | Metal3 | Tinkerbell fork |
+| --- | --- | --- |
+| Cleaning | `automatedCleaningMode: metadata` on deprovision | None; no wipe Action exists in either Actions repository |
+| RAID | Hardware and software RAID volumes, applied while preparing | None (the v1alpha1 RAID schema was dropped in v1alpha2) |
+| BIOS settings | `HostFirmwareSettings` validated against `FirmwareSchema` | None (bmclib has BIOS get/set for some vendors; Rufio does not call it) |
+| Firmware updates | `HostFirmwareComponents` (BMC, BIOS, NIC) from URLs | None (bmclib has firmware install for some vendors; Rufio does not call it) |
+| Changes on provisioned hosts | Opt-in `HostUpdatePolicy`: on reboot, or on request without reboot | None |
+| Extra virtual media on a running host | `DataImage` | Possible with a Rufio Job; no object |
+
+### 5.6 Networking, tenancy and operations
+
+| Capability | Metal3 | Tinkerbell fork |
+| --- | --- | --- |
+| Switch ports | `BareMetalSwitch` + `HostNetworkAttachment` via networking-generic-switch (beta, off; no UniFi driver) | None; LLDP neighbours already in inventory |
+| DHCP | dnsmasq, multi-subnet | Smee: reservation, proxy, auto-proxy, DHCPv6, relay, conduit interface |
+| Tenancy | `HostClaim` + `HostDeployPolicy` (alpha) | Namespaces; Policy reference rules |
+| Observability | Conditions, events, about twenty metrics including per-operation durations | Hardware and Workflow conditions, Smee and tink metrics, OpenTelemetry tracing, web UI |
+
+## 6. Which features are worth investigating
+
+How each feature was judged:
+
+- Does it address something we have actually hit?
+- Does it fit the Workflow and Job model rather than need Ironic's state machine?
+- Does it matter for our hardware: Talos everywhere; Intel AMT NUCs, Raspberry Pis, an ASRock Rack board with
+  OpenBMC, and Redfish servers?
+- What does it cost?
+
+Effort is a rough guess: S is days, M is one to two weeks, L is longer.
+
+### 6.1 Tier 1: investigate next
+
+**1. Failure domains in CAPT.** Metal3 reference: failure domains with per-domain data templates. Effort: S–M. Lives in CAPT.
+
+- *Why:* CACPPT already spreads control plane machines across `Cluster.status.failureDomains` the way KCP does. CAPT
+  never publishes any, so a control plane can land on one power circuit or one switch today.
+- *What to build:*
+  - `TinkerbellCluster.spec.failureDomains` copied to status.
+  - A Hardware label naming the domain; reusing Metal3's key `infrastructure.cluster.x-k8s.io/failure-domain` keeps it
+    familiar.
+  - Hardware selection adds a required match on `Machine.spec.failureDomain`, strict by default, since Metal3 is moving
+    to strict.
+  - Report `status.failureDomain`.
+- *Follow-up:* a per-domain `addressFromPool`, which is our analogue of the per-domain data template and needed when a
+  domain is its own VLAN.
+
+**2. Reboot-first remediation.** Metal3 reference: `Metal3Remediation`. Effort: M. Lives in CAPT.
+
+- *Why:* a MachineHealthCheck today means deleting the Machine and re-imaging the host. That is slow, and pointless
+  when a power cycle would bring the node back, as with a hung kernel.
+- *What to build:* `TinkerbellRemediationTemplate` and `TinkerbellRemediation`, referenced from
+  `MachineHealthCheck.spec.remediation.templateRef`. The sequence follows Metal3:
+  1. Power off through a Rufio Job. CAPT already does this for a stalled in-place update.
+  2. Taint the Node `node.kubernetes.io/out-of-service`.
+  3. Power on, and wait for the Node to be Ready within a timeout.
+  4. Retry up to a limit.
+  5. Then set `OwnerRemediated=False`, which hands the Machine back to its owner. For control plane Machines the owner is
+     CACPPT, whose quorum-safe remediation takes over.
+- *New dependency:* CAPT needs a workload-cluster client (CAPI's ClusterCache) for the taint.
+- *Open question:* whether control plane MachineHealthChecks should use this at all, or only workers.
+
+**3. Deprovision cleaning and node reuse.** Metal3 reference: `automatedCleaningMode` and `nodeReuse`. Effort: S to
+finish the branches, S–M for a wipe Task. Lives in CABPT, CAPT and an Action.
+
+- *Why:* a disk that outlives its Machine still holds that cluster's configuration and PKI. `restrictJoin` stops such
+  a disk from rejoining; cleaning on release removes what it holds.
+- *What to build:*
+  - Hardware-test and release CABPT `resetOnDelete` (`feat/reset-on-delete`), the Talos-native wipe.
+  - Hardware-test and release CAPT `reuseInstalledImage` (`feat/reuse-installed-image`).
+  - For non-Talos images, or when the reset fails, an optional deprovision Task list on TinkerbellMachine that CAPT runs
+    before releasing the Hardware, plus a `wipe` Action (`wipefs`, `blkdiscard`).
+- *What not to copy:* Metal3's "prefer the same host for the same owner" node reuse matters less to us, because
+  upgrades are in place.
+
+**4. Bounded re-provisioning, and Action retries.** Metal3 reference: provisioning retry limit. Effort: S–M. Lives in
+CAPT and the Tinkerbell agent.
+
+- *Why:* a transient failure leaves the Machine stuck until a MachineHealthCheck times it out. A pulled image that is
+  briefly unavailable is enough.
+- *What to build:*
+  - On a failed or timed-out Workflow, CAPT recreates it up to N times, with a condition naming the failed Action and
+    its message.
+  - Separately, make the agent honour Action `retries`, which needs a protocol change (section 7).
+
+**5. CAPT conditions and metrics.** Metal3 reference: CAPM3 conditions and metrics. Effort: S. Lives in CAPT.
+
+- *Why:* today the only way to learn why a machine is not provisioning is to read the Workflow and the Hardware.
+- *Conditions:* hardware selected (or why not: no match, all claimed, wrong failure domain), boot Job state, Workflow
+  progress and failure, IP address, deleting and power-off, and a v1beta2 `Ready` summary.
+- *Metrics:* provisioning duration, claimed and unclaimed Hardware counts, Workflow failures.
+
+### 6.2 Tier 2: worth a design note, depends on need
+
+| # | Feature | Metal3 reference | Sketch | Effort | Depends on |
+| --- | --- | --- | --- | --- | --- |
+| 6 | Several addresses per machine | `Metal3DataTemplate` networks and pools | `addressesFromPools[]` keyed by interface (MAC or role); one `IPAddressClaim` per entry, written to that NIC's `ipam` fields; `talosmeta` already renders bonds and VLANs from Hardware | M | Whether a storage or other second network is planned |
+| 7 | Hardware-to-Node label sync | CAPM3 label sync | Copy Hardware labels with configured prefixes to the Node (workload client, as in item 2); pairs with the planned hardware classifier (C1) so trait labels reach the scheduler | S–M | Classifier plans; reserved prefixes as in CAPM3 #3597 |
+| 8 | BIOS and firmware through Rufio | `HostFirmwareSettings`, `HostFirmwareComponents`, `HostUpdatePolicy` | Start read-only: current BIOS settings and component versions in `status.attributes`. Then imperative Rufio Job operations (`biosSettings`, `firmwareInstall`, `bmcReset`) built on bmclib. For provisioned machines, coordinate the reboot through the CABPT in-place hook rather than a policy CRD | L | Which of our BMCs bmclib supports for these (not verified); little value for AMT NUCs and Pis |
+| 9 | Power and reboot requests, BMC health | `online`, `reboot.metal3.io`, `Healthy` | A `bmc.tinkerbell.org/reboot` annotation on Hardware that Rufio turns into a Job; a `Healthy` condition from the component health already collected. Item 2 can build on the same path | S | — |
+| 10 | Exclusive use of Hardware | `consumerRef` | A consumer field or label on Hardware that tink-server honours for auto-enrollment, and a Workflow admission check. The runtime-extensions repo already has a mandatory Workflow-create webhook to extend | S–M | Whether that webhook is deployed |
+
+### 6.3 Tier 3: watch, or revisit on demand
+
+- **Switch-port automation.** Metal3's networking service has no UniFi driver. LLDP neighbours are already in our
+  inventory, and we maintain go-unifi, so a UniFi port-profile controller (VLAN per host role) is feasible. It is novel
+  work rather than a port.
+- **Control plane endpoint from an IPAM pool** (Metal3 #723). Small, but our VIP handling is already settled
+  (talos-vip-watcher).
+- **Secure boot.** Talos has Secure Boot images. This needs bmclib support per vendor and enrolled keys.
+- **Redfish event subscriptions.** Faster failure detection than polling, but needs a receiving endpoint. Smee's HTTP
+  server could host it.
+- **Provisioning concurrency limit.** Only matters for large simultaneous rollouts.
+- **Adopting running machines** (Metal3 `externallyProvisioned`). Relevant only if bringing existing nodes under Cluster
+  API becomes a goal again.
+- **Multi-tenancy** (HostClaim). Single owner today.
+- **RAID.** Little use on our hardware.
+- **Extra virtual media on a running host** (`DataImage`). A Rufio Job does it.
+
+### 6.4 Not worth pursuing
+
+- **Ironic, IPA or IrSO.** The Workflow model and single binary cover what we use them for.
+- **Fast out-of-band inspection.** We already collect out-of-band inventory continuously.
+- **Per-host ramdisk kernel arguments and a serial console.** We already ship both.
+- **Random IP allocation.** No problem it solves for us.
+- **A `HostOperation` CRD.** Rufio Jobs and Workflows are already imperative operations.
+- **Node patching for providerID.** The `PROVIDER_ID` replacement works with Talos.
+
+## 7. Defects found in our stack
+
+These came out of reading our code for the inventory. They stand on their own, independent of Metal3.
+
+| # | Where | Defect | Evidence |
+| --- | --- | --- | --- |
+| 1 | Rufio | **BMC TLS is never verified.** `Hardware.spec.bmc.connection.insecureTLS` is only copied during API conversion; nothing calls bmclib's `WithSecureTLS`, and bmclib defaults to `InsecureSkipVerify: true`. | `git grep InsecureTLS` / `WithSecureTLS`; bmclib `internal/httpclient/httpclient.go` |
+| 2 | tink agent | **Action `retries` are dropped.** The gRPC transport sets `Retries: 0`, so every Action runs once whatever the Task says. | `tink/agent/internal/transport/grpc/grpc.go:53` |
+| 3 | Tinkerbell | **`tinkerbell.org/disabled` is not enforced.** `IsDisabled` has no caller outside its own package, though the docs call it a master switch. | `pkg/constant/annotations.go` |
+| 4 | tink agent | An Action without `timeoutSeconds` gets a zero deadline and times out at once. Known since 2026-11. | `tink/agent/agent.go` |
+| 5 | UniFi IPAM | **`ReleaseAddress` is a no-op**, so fixed-IP client records and local DNS records outlive their claims. | `ipaddressclaim_controller.go` |
+| 6 | CAPT | A failed or timed-out Workflow returns the same error on every reconcile, with no condition and no retry. | `controller/machine/scope.go` |
+| 7 | Docs | Several are stale. Tinkerbell docs still show v1alpha1 shapes, and `templating.md` uses `.hardware.spec.attributes.arch` (the field is `spec.arch`). The runtime-extensions `architecture.md` says the repo registers no hooks, but it registers three kinds. The UniFi README describes username/password auth, but the code uses an API key. | Files named |
+
+## 8. Open questions for the owner
+
+1. Do failure domains map to something physical here (PDU circuit, switch, rack), and should a domain imply a separate
+   IP pool?
+2. Should remediation apply to control plane machines, or only to workers, leaving control planes to CACPPT?
+3. Which BMCs would firmware and BIOS management have to cover? That decides whether item 8 is worth its cost.
+4. Is a second network (storage, management VLAN) planned? That decides item 6.
+5. Which runtime-extensions components are deployed? That decides where items 7 and 10 belong.
+6. Should any of this be offered upstream to Tinkerbell and CAPT, or stay in the forks?
