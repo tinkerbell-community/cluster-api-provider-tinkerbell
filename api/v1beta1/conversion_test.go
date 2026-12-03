@@ -461,3 +461,24 @@ func TestFailureDomainsSurviveRoundTrip(t *testing.T) {
 		}
 	})
 }
+
+func TestNodeLabelSyncSurvivesRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	want := &infrav2.TinkerbellCluster{}
+	want.Spec.NodeLabelSync = &infrav2.NodeLabelSync{Prefixes: []string{"example.com/"}}
+
+	spoke := &TinkerbellCluster{}
+	if err := ConvertClusterFromHub(spoke, want); err != nil {
+		t.Fatalf("ConvertClusterFromHub: %v", err)
+	}
+
+	got := &infrav2.TinkerbellCluster{}
+	if err := ConvertClusterToHub(spoke, got); err != nil {
+		t.Fatalf("ConvertClusterToHub: %v", err)
+	}
+
+	if diff := cmp.Diff(want.Spec.NodeLabelSync, got.Spec.NodeLabelSync); diff != "" {
+		t.Errorf("nodeLabelSync lost (-want +got):\n%s", diff)
+	}
+}

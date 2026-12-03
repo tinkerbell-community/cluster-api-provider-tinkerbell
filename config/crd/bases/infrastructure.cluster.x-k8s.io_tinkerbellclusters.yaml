@@ -304,6 +304,27 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
+              nodeLabelSync:
+                description: NodeLabelSync copies labels from each machine's Hardware
+                  to its Node.
+                properties:
+                  prefixes:
+                    description: |-
+                      Prefixes are the label key prefixes copied, such as "example.com/" or
+                      "topology.kubernetes.io/". Labels in the kubernetes.io and k8s.io domains, other than
+                      topology.kubernetes.io, and CAPT's own labels are never copied. A label CAPT copied is
+                      removed from the Node when the Hardware loses it; labels set on the Node otherwise are left
+                      alone.
+                    items:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    maxItems: 16
+                    minItems: 1
+                    type: array
+                required:
+                - prefixes
+                type: object
               tasks:
                 description: |-
                   Tasks are the Tinkerbell v1alpha2 Tasks run in order to provision every machine in the

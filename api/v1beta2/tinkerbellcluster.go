@@ -88,6 +88,26 @@ type TinkerbellClusterSpec struct {
 	// +listMapKey=name
 	// +kubebuilder:validation:MaxItems=64
 	FailureDomains []clusterv1.FailureDomain `json:"failureDomains,omitempty"`
+
+	// NodeLabelSync copies labels from each machine's Hardware to its Node.
+	//
+	// +optional
+	NodeLabelSync *NodeLabelSync `json:"nodeLabelSync,omitempty"`
+}
+
+// NodeLabelSync selects the Hardware labels copied to each machine's Node.
+type NodeLabelSync struct {
+	// Prefixes are the label key prefixes copied, such as "example.com/" or
+	// "topology.kubernetes.io/". Labels in the kubernetes.io and k8s.io domains, other than
+	// topology.kubernetes.io, and CAPT's own labels are never copied. A label CAPT copied is
+	// removed from the Node when the Hardware loses it; labels set on the Node otherwise are left
+	// alone.
+	//
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=253
+	Prefixes []string `json:"prefixes"`
 }
 
 // TinkerbellClusterStatus defines the observed state of TinkerbellCluster.

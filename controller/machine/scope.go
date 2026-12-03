@@ -30,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	clientrecord "k8s.io/client-go/tools/record"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	"sigs.k8s.io/cluster-api/controllers/clustercache"
 	"sigs.k8s.io/cluster-api/util"
 	"sigs.k8s.io/cluster-api/util/patch"
 	"sigs.k8s.io/cluster-api/util/record"
@@ -98,6 +99,9 @@ type machineReconcileScope struct {
 	// maxProvisioningAttempts bounds how many Workflows are created to provision the machine;
 	// zero means DefaultMaxProvisioningAttempts.
 	maxProvisioningAttempts int
+
+	// clusterCache gives access to the workload cluster; nil disables what needs it.
+	clusterCache clustercache.ClusterCache
 
 	// recorder, when set, receives the events recorded on the TinkerbellMachine; otherwise they
 	// go to Cluster API's global recorder, which the manager initializes.
@@ -253,6 +257,8 @@ func (scope *machineReconcileScope) reconcile(hw *tinkv2.Hardware) error { //nol
 		// Cluster API in-place updates viable here. The one thing that can still go wrong is
 		// the node failing to return from the reboot an in-place OS upgrade performs, so
 		// offer it a BMC power cycle if it has been stalled too long.
+		scope.reconcileNodeLabels(hw)
+
 		if err := scope.reconcileInPlaceRecovery(hw, DefaultInPlaceRecoveryTimeout); err != nil {
 			return fmt.Errorf("reconciling in-place update recovery: %w", err)
 		}

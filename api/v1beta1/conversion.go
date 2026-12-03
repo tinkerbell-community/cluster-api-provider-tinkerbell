@@ -94,6 +94,7 @@ func ConvertClusterToHub(src *TinkerbellCluster, dst *infrav2.TinkerbellCluster)
 		// Restore hub-only fields that were stashed in a previous ConvertFrom.
 		dst.Spec.Tasks = restored.Spec.Tasks
 		dst.Spec.FailureDomains = restored.Spec.FailureDomains
+		dst.Spec.NodeLabelSync = restored.Spec.NodeLabelSync
 		dst.Status.FailureDomains = restored.Status.FailureDomains
 	}
 

@@ -28,6 +28,7 @@ import (
 	"github.com/go-logr/zerologr"
 	"github.com/peterbourgon/ff/v3"
 	"github.com/rs/zerolog"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	cgrecord "k8s.io/client-go/tools/record"
@@ -35,6 +36,8 @@ import (
 	"k8s.io/klog/v2"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	ipamv1 "sigs.k8s.io/cluster-api/api/ipam/v1beta2"
+	"sigs.k8s.io/cluster-api/controllers/clustercache"
+	"sigs.k8s.io/cluster-api/controllers/remote"
 	capifeature "sigs.k8s.io/cluster-api/feature"
 	"sigs.k8s.io/cluster-api/util/record"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -187,6 +190,11 @@ func (c *config) setupReconcilers(ctx context.Context, log logr.Logger, rs *runt
 		return err
 	}
 
+	clusterCache, err := setupClusterCache(ctx, mgr, c.WatchFilterValue)
+	if err != nil {
+		return err
+	}
+
 	if err := (&cluster.TinkerbellClusterReconciler{
 		Client:           mgr.GetClient(),
 		WatchFilterValue: c.WatchFilterValue,
@@ -203,11 +211,41 @@ func (c *config) setupReconcilers(ctx context.Context, log logr.Logger, rs *runt
 		WatchFilterValue:   c.WatchFilterValue,
 
 		MaxProvisioningAttempts: c.MaxProvisioningAttempts,
+		ClusterCache:            clusterCache,
 	}).SetupWithManager(ctx, mgr, controller.Options{MaxConcurrentReconciles: c.TinkerbellMachineConcurrency}, rs); err != nil {
 		return fmt.Errorf("unable to setup TinkerbellMachine controller:%w", err)
 	}
 
 	return nil
+}
+
+// setupClusterCache gives the controllers access to workload clusters through their
+// <cluster>-kubeconfig Secrets, the way Cluster API's own controllers reach them.
+func setupClusterCache(ctx context.Context, mgr ctrl.Manager, watchFilterValue string) (clustercache.ClusterCache, error) {
+	secretCachingClient, err := client.New(mgr.GetConfig(), client.Options{
+		HTTPClient: mgr.GetHTTPClient(),
+		Cache:      &client.CacheOptions{Reader: mgr.GetCache()},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("creating the secret caching client: %w", err)
+	}
+
+	clusterCache, err := clustercache.SetupWithManager(ctx, mgr, clustercache.Options{
+		SecretClient:     secretCachingClient,
+		WatchFilterValue: watchFilterValue,
+		Client: clustercache.ClientOptions{
+			UserAgent: remote.DefaultClusterAPIUserAgent("cluster-api-provider-tinkerbell"),
+			Cache: clustercache.ClientCacheOptions{
+				// Nodes are all CAPT reads; don't cache ConfigMaps and Secrets of workload clusters.
+				DisableFor: []client.Object{&corev1.ConfigMap{}, &corev1.Secret{}},
+			},
+		},
+	}, controller.Options{MaxConcurrentReconciles: 10})
+	if err != nil {
+		return nil, fmt.Errorf("setting up the cluster cache: %w", err)
+	}
+
+	return clusterCache, nil
 }
 
 func (c *config) buildTinkerbellClient(ctx context.Context, setupLog logr.Logger, rs *runtime.Scheme, mgr ctrl.Manager) (tinkerbellClientResult, error) {

@@ -60,8 +60,11 @@ func (w *TinkerbellCluster) ValidateUpdate(_ context.Context, _, newTC *infrastr
 func validateClusterSource(tc *infrastructurev1.TinkerbellCluster) (admission.Warnings, error) {
 	path := field.NewPath("spec")
 
+	errs := validateSource(path, tc.Spec.Tasks, tc.Spec.TemplateInline, tc.Spec.TemplateRef)
+	errs = append(errs, validateNodeLabelSync(path.Child("nodeLabelSync"), tc.Spec.NodeLabelSync)...)
+
 	return deprecationWarnings(path, tc.Spec.TemplateInline, tc.Spec.TemplateRef),
-		aggregateObjErrors(tc.GroupVersionKind().GroupKind(), tc.Name, validateSource(path, tc.Spec.Tasks, tc.Spec.TemplateInline, tc.Spec.TemplateRef))
+		aggregateObjErrors(tc.GroupVersionKind().GroupKind(), tc.Name, errs)
 }
 
 // ValidateDelete implements admission.Validator.

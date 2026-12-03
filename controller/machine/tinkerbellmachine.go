@@ -27,6 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	"sigs.k8s.io/cluster-api/controllers/clustercache"
 	"sigs.k8s.io/cluster-api/util"
 	"sigs.k8s.io/cluster-api/util/collections"
 	"sigs.k8s.io/cluster-api/util/patch"
@@ -77,6 +78,10 @@ type TinkerbellMachineReconciler struct {
 	// MaxProvisioningAttempts is how many Workflows CAPT creates to provision a machine before it
 	// gives up. Zero means DefaultMaxProvisioningAttempts.
 	MaxProvisioningAttempts int
+
+	// ClusterCache gives access to workload clusters, for copying Hardware labels to Nodes. Nil
+	// disables that.
+	ClusterCache clustercache.ClusterCache
 }
 
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=tinkerbellmachines,verbs=get;list;watch;create;update;patch;delete
@@ -118,6 +123,7 @@ func (r *TinkerbellMachineReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		watchManager:       r.WatchManager,
 
 		maxProvisioningAttempts: r.MaxProvisioningAttempts,
+		clusterCache:            r.ClusterCache,
 	}
 
 	if err := r.Get(ctx, req.NamespacedName, scope.tinkerbellMachine); err != nil {
