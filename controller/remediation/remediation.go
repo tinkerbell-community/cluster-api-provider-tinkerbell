@@ -34,6 +34,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/controllers/clustercache"
 	"sigs.k8s.io/cluster-api/util"
@@ -91,11 +92,13 @@ type Reconciler struct {
 
 // Reconcile power cycles the machine a TinkerbellRemediation names.
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ctrl.Result, reterr error) {
-	log := ctrl.LoggerFrom(ctx)
-
 	rem := &infrastructurev1.TinkerbellRemediation{}
 	if err := r.Client.Get(ctx, req.NamespacedName, rem); err != nil {
-		return ctrl.Result{}, client.IgnoreNotFound(err)
+		if apierrors.IsNotFound(err) {
+			return ctrl.Result{}, nil
+		}
+
+		return ctrl.Result{}, fmt.Errorf("getting TinkerbellRemediation: %w", err)
 	}
 
 	helper, err := patch.NewHelper(rem, r.Client)
@@ -118,6 +121,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 		return ctrl.Result{}, r.reconcileDelete(ctx, rem, m)
 	}
 
+	return r.reconcileNormal(ctx, rem, m)
+}
+
+// reconcileNormal moves the remediation of m on by one step.
+func (r *Reconciler) reconcileNormal(ctx context.Context, rem *infrastructurev1.TinkerbellRemediation, m *clusterv1.Machine) (ctrl.Result, error) {
 	if m == nil {
 		// The Machine is gone; its garbage collection removes this object too.
 		return ctrl.Result{}, nil
@@ -129,7 +137,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 	}
 
 	if annotations.IsPaused(cluster, m) || annotations.HasPaused(rem) {
-		log.Info("the Machine or the remediation is paused, not remediating")
+		ctrl.LoggerFrom(ctx).Info("the Machine or the remediation is paused, not remediating")
 
 		return ctrl.Result{}, nil
 	}
@@ -160,42 +168,18 @@ func (r *Reconciler) powerCycle(ctx context.Context, rem *infrastructurev1.Tinke
 
 	rem.Status.Phase = infrastructurev1.RemediationPhaseRunning
 	offName := fmt.Sprintf("%s-remediation-%d", m.Name, rem.Status.RetryCount)
-
-	off, err := r.ensureJob(ctx, offName, target, rufiov2.PowerActionHardOff)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-
-	switch done, failed := bmcjob.Completed(off); {
-	case failed:
-		return ctrl.Result{}, r.escalate(ctx, rem, m, fmt.Sprintf("powering the machine off failed (bmc Job %s/%s)", off.Namespace, off.Name))
-	case !done:
-		rem.Status.Message = "powering the machine off"
-
-		return ctrl.Result{RequeueAfter: pollInterval}, nil
-	}
-
 	onName := offName + "-on"
 
-	// Fence the Node once, between power off and power on.
-	if exists, err := r.jobExists(ctx, onName, target.namespace); err != nil {
-		return ctrl.Result{}, err
-	} else if !exists && !rem.Status.OutOfServiceTaintAdded {
-		rem.Status.OutOfServiceTaintAdded = r.setTaint(ctx, m, true)
+	if res, done, err := r.runStep(ctx, rem, m, target, offName, rufiov2.PowerActionHardOff, "powering the machine off"); !done || err != nil {
+		return res, err
 	}
 
-	on, err := r.ensureJob(ctx, onName, target, rufiov2.PowerActionOn)
-	if err != nil {
+	if err := r.fence(ctx, rem, m, target, onName); err != nil {
 		return ctrl.Result{}, err
 	}
 
-	switch done, failed := bmcjob.Completed(on); {
-	case failed:
-		return ctrl.Result{}, r.escalate(ctx, rem, m, fmt.Sprintf("powering the machine on failed (bmc Job %s/%s)", on.Namespace, on.Name))
-	case !done:
-		rem.Status.Message = "powering the machine on"
-
-		return ctrl.Result{RequeueAfter: pollInterval}, nil
+	if res, done, err := r.runStep(ctx, rem, m, target, onName, rufiov2.PowerActionOn, "powering the machine on"); !done || err != nil {
+		return res, err
 	}
 
 	rem.Status.Phase = infrastructurev1.RemediationPhaseWaiting
@@ -204,6 +188,46 @@ func (r *Reconciler) powerCycle(ctx context.Context, rem *infrastructurev1.Tinke
 	record.Eventf(rem, "PowerCycled", "Machine %s was power cycled (attempt %d)", m.Name, rem.Status.RetryCount+1)
 
 	return ctrl.Result{RequeueAfter: timeout(rem)}, nil
+}
+
+// runStep runs action through the Job named name and reports whether it finished. A failed Job
+// escalates the Machine; one still running is polled.
+func (r *Reconciler) runStep(
+	ctx context.Context, rem *infrastructurev1.TinkerbellRemediation, m *clusterv1.Machine,
+	target powerTarget, name string, action rufiov2.PowerAction, step string,
+) (ctrl.Result, bool, error) {
+	job, err := r.ensureJob(ctx, name, target, action)
+	if err != nil {
+		return ctrl.Result{}, false, err
+	}
+
+	switch done, failed := bmcjob.Completed(job); {
+	case failed:
+		return ctrl.Result{}, false, r.escalate(ctx, rem, m, fmt.Sprintf("%s failed (bmc Job %s/%s)", step, job.Namespace, job.Name))
+	case !done:
+		rem.Status.Message = step
+
+		return ctrl.Result{RequeueAfter: pollInterval}, false, nil
+	default:
+		return ctrl.Result{}, true, nil
+	}
+}
+
+// fence taints the Node out of service once, between power off and power on: before the power-on
+// Job onName exists.
+func (r *Reconciler) fence(ctx context.Context, rem *infrastructurev1.TinkerbellRemediation, m *clusterv1.Machine, target powerTarget, onName string) error {
+	if rem.Status.OutOfServiceTaintAdded {
+		return nil
+	}
+
+	exists, err := r.jobExists(ctx, onName, target.namespace)
+	if err != nil || exists {
+		return err
+	}
+
+	rem.Status.OutOfServiceTaintAdded = r.setTaint(ctx, m, true)
+
+	return nil
 }
 
 // wait gives the machine until the timeout to recover; the MachineHealthCheck deletes the
@@ -292,20 +316,9 @@ type powerTarget struct {
 // target finds the Hardware of m. It returns why m cannot be power cycled instead, for a reason
 // that will not change by waiting: the machine was never provisioned, or has no BMC.
 func (r *Reconciler) target(ctx context.Context, m *clusterv1.Machine) (powerTarget, string, error) {
-	tm := &infrastructurev1.TinkerbellMachine{}
-
-	err := r.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: m.Spec.InfrastructureRef.Name}, tm)
-
-	switch {
-	case apierrors.IsNotFound(err):
-		return powerTarget{}, fmt.Sprintf("TinkerbellMachine %s does not exist", m.Spec.InfrastructureRef.Name), nil
-	case err != nil:
-		return powerTarget{}, "", fmt.Errorf("getting the TinkerbellMachine: %w", err)
-	}
-
-	provisioned := tm.Status.Ready || (tm.Status.Initialization != nil && tm.Status.Initialization.Provisioned != nil && *tm.Status.Initialization.Provisioned)
-	if !provisioned || tm.Spec.HardwareName == "" {
-		return powerTarget{}, "the machine was never provisioned", nil
+	tm, why, err := r.provisionedMachine(ctx, m)
+	if err != nil || why != "" {
+		return powerTarget{}, why, err
 	}
 
 	hwKey := types.NamespacedName{Namespace: cmp.Or(tm.Status.TargetNamespace, tm.Namespace), Name: tm.Spec.HardwareName}
@@ -330,6 +343,27 @@ func (r *Reconciler) target(ctx context.Context, m *clusterv1.Machine) (powerTar
 			machine.LabelMachineNamespace: tm.Namespace,
 		},
 	}, "", nil
+}
+
+// provisionedMachine returns the TinkerbellMachine of m, or why it cannot be power cycled.
+func (r *Reconciler) provisionedMachine(ctx context.Context, m *clusterv1.Machine) (*infrastructurev1.TinkerbellMachine, string, error) {
+	tm := &infrastructurev1.TinkerbellMachine{}
+
+	err := r.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: m.Spec.InfrastructureRef.Name}, tm)
+
+	switch {
+	case apierrors.IsNotFound(err):
+		return nil, fmt.Sprintf("TinkerbellMachine %s does not exist", m.Spec.InfrastructureRef.Name), nil
+	case err != nil:
+		return nil, "", fmt.Errorf("getting the TinkerbellMachine: %w", err)
+	}
+
+	provisioned := tm.Status.Ready || (tm.Status.Initialization != nil && ptr.Deref(tm.Status.Initialization.Provisioned, false))
+	if !provisioned || tm.Spec.HardwareName == "" {
+		return nil, "the machine was never provisioned", nil
+	}
+
+	return tm, "", nil
 }
 
 // ensureJob returns the Job named name, creating it to run action when it does not exist.
@@ -397,7 +431,9 @@ func (r *Reconciler) setTaint(ctx context.Context, m *clusterv1.Machine, tainted
 		return false
 	}
 
-	isOutOfService := func(t corev1.Taint) bool { return t.Key == outOfServiceTaintKey && t.Effect == corev1.TaintEffectNoExecute }
+	isOutOfService := func(t corev1.Taint) bool {
+		return t.Key == outOfServiceTaintKey && t.Effect == corev1.TaintEffectNoExecute
+	}
 	if slices.ContainsFunc(node.Spec.Taints, isOutOfService) == tainted {
 		return true
 	}

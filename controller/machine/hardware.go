@@ -380,32 +380,13 @@ func (scope *machineReconcileScope) hardwareForMachine() (*tinkv2.Hardware, erro
 
 	var matchingHardware []tinkv2.Hardware
 
-	domain := scope.failureDomain()
-
 	// OR all of the required terms by selecting each individually, we could end up with duplicates in matchingHardware
 	// but it doesn't matter
 	for i := range hardwareSelector.Required {
-		// A machine placed in a failure domain only takes Hardware of that domain: there is no
-		// fallback to another, which would defeat spreading.
-		if domain != "" {
-			hardwareSelector.Required[i].LabelSelector.MatchExpressions = append(
-				hardwareSelector.Required[i].LabelSelector.MatchExpressions,
-				metav1.LabelSelectorRequirement{
-					Key:      FailureDomainLabel,
-					Operator: metav1.LabelSelectorOpIn,
-					Values:   []string{domain},
-				})
-		}
-
 		var matched tinkv2.HardwareList
 
-		// add a selector for unselected hardware
 		hardwareSelector.Required[i].LabelSelector.MatchExpressions = append(
-			hardwareSelector.Required[i].LabelSelector.MatchExpressions,
-			metav1.LabelSelectorRequirement{
-				Key:      HardwareOwnerNameLabel,
-				Operator: metav1.LabelSelectorOpDoesNotExist,
-			})
+			hardwareSelector.Required[i].LabelSelector.MatchExpressions, scope.selectionRequirements()...)
 
 		selector, err := metav1.LabelSelectorAsSelector(&hardwareSelector.Required[i].LabelSelector)
 		if err != nil {
@@ -434,6 +415,26 @@ func (scope *machineReconcileScope) hardwareForMachine() (*tinkv2.Hardware, erro
 	}
 	// nothing was found
 	return nil, ErrNoHardwareAvailable
+}
+
+// selectionRequirements are added to every required affinity term: the Hardware is not owned
+// yet and, for a machine placed in a failure domain, belongs to that domain. There is no
+// fallback to another domain, which would defeat spreading.
+func (scope *machineReconcileScope) selectionRequirements() []metav1.LabelSelectorRequirement {
+	requirements := []metav1.LabelSelectorRequirement{{
+		Key:      HardwareOwnerNameLabel,
+		Operator: metav1.LabelSelectorOpDoesNotExist,
+	}}
+
+	if domain := scope.failureDomain(); domain != "" {
+		requirements = append(requirements, metav1.LabelSelectorRequirement{
+			Key:      FailureDomainLabel,
+			Operator: metav1.LabelSelectorOpIn,
+			Values:   []string{domain},
+		})
+	}
+
+	return requirements
 }
 
 // failureDomain is the failure domain Cluster API placed the machine in, or "".

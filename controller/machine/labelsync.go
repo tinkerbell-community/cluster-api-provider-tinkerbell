@@ -71,40 +71,10 @@ func syncNodeLabels(ctx context.Context, c client.Client, nodeName string, hwLab
 		return fmt.Errorf("getting Node: %w", err)
 	}
 
-	desired := map[string]string{}
-
-	for key, value := range hwLabels {
-		if !nodelabels.Reserved(key) && slices.ContainsFunc(prefixes, func(p string) bool { return p != "" && strings.HasPrefix(key, p) }) {
-			desired[key] = value
-		}
-	}
-
+	desired := copiedLabels(hwLabels, prefixes)
 	base := node.DeepCopy()
 
-	labels := maps.Clone(node.Labels)
-	if labels == nil {
-		labels = map[string]string{}
-	}
-
-	for _, key := range syncedLabels(node) {
-		if _, keep := desired[key]; !keep {
-			delete(labels, key)
-		}
-	}
-
-	maps.Copy(labels, desired)
-
-	annotations := maps.Clone(node.Annotations)
-	if annotations == nil {
-		annotations = map[string]string{}
-	}
-
-	if len(desired) == 0 {
-		delete(annotations, SyncedLabelsAnnotation)
-	} else {
-		annotations[SyncedLabelsAnnotation] = strings.Join(slices.Sorted(maps.Keys(desired)), ",")
-	}
-
+	labels, annotations := syncedNodeMetadata(node, desired)
 	if maps.Equal(labels, base.Labels) && maps.Equal(annotations, base.Annotations) {
 		return nil
 	}
@@ -117,6 +87,49 @@ func syncNodeLabels(ctx context.Context, c client.Client, nodeName string, hwLab
 	}
 
 	return nil
+}
+
+// copiedLabels returns the labels of hwLabels that prefixes select, reserved keys excepted.
+func copiedLabels(hwLabels map[string]string, prefixes []string) map[string]string {
+	desired := map[string]string{}
+
+	for key, value := range hwLabels {
+		if !nodelabels.Reserved(key) && slices.ContainsFunc(prefixes, func(p string) bool { return p != "" && strings.HasPrefix(key, p) }) {
+			desired[key] = value
+		}
+	}
+
+	return desired
+}
+
+// syncedNodeMetadata returns node's labels and annotations with desired copied in: the labels CAPT
+// copied before and desired no longer has are removed, and the record of copied keys is updated.
+func syncedNodeMetadata(node *corev1.Node, desired map[string]string) (labels, annotations map[string]string) {
+	labels = maps.Clone(node.Labels)
+	if labels == nil {
+		labels = map[string]string{}
+	}
+
+	for _, key := range syncedLabels(node) {
+		if _, keep := desired[key]; !keep {
+			delete(labels, key)
+		}
+	}
+
+	maps.Copy(labels, desired)
+
+	annotations = maps.Clone(node.Annotations)
+	if annotations == nil {
+		annotations = map[string]string{}
+	}
+
+	if len(desired) == 0 {
+		delete(annotations, SyncedLabelsAnnotation)
+	} else {
+		annotations[SyncedLabelsAnnotation] = strings.Join(slices.Sorted(maps.Keys(desired)), ",")
+	}
+
+	return labels, annotations
 }
 
 // syncedLabels returns the label keys CAPT copied to node before.

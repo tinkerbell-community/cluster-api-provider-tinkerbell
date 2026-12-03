@@ -32,6 +32,10 @@ const (
 	ResultEscalated = "escalated"
 )
 
+// The collectors are package-level, as Prometheus collectors are everywhere: they are registered
+// once with controller-runtime's registry and incremented from the controllers.
+//
+//nolint:gochecknoglobals // see above
 var (
 	// HardwareClaims counts Hardware claimed for a machine.
 	HardwareClaims = prometheus.NewCounter(prometheus.CounterOpts{
@@ -73,6 +77,7 @@ var (
 	}, []string{"result"})
 )
 
+//nolint:gochecknoinits // the collectors must be registered once, before the manager serves metrics
 func init() {
 	ctrlmetrics.Registry.MustRegister(
 		HardwareClaims,

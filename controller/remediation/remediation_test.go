@@ -51,7 +51,10 @@ const (
 	hwName      = "hw"
 )
 
-var now = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+// now is the fixed clock the tests run at.
+func now() time.Time {
+	return time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+}
 
 type fixture struct {
 	mgmt     client.Client
@@ -103,7 +106,7 @@ func newFixture(t *testing.T, o options) *fixture {
 
 	tm := &infrastructurev1.TinkerbellMachine{
 		ObjectMeta: metav1.ObjectMeta{Name: "tm", Namespace: ns},
-		Spec: infrastructurev1.TinkerbellMachineSpec{HardwareName: hwName},
+		Spec:       infrastructurev1.TinkerbellMachineSpec{HardwareName: hwName},
 		Status: infrastructurev1.TinkerbellMachineStatus{
 			TargetNamespace: ns,
 			Initialization:  &infrastructurev1.TinkerbellMachineInitializationStatus{Provisioned: ptr.To(true)},
@@ -135,7 +138,7 @@ func newFixture(t *testing.T, o options) *fixture {
 
 	if o.deleting {
 		rem.Finalizers = []string{infrastructurev1.RemediationFinalizer}
-		rem.DeletionTimestamp = &metav1.Time{Time: now}
+		rem.DeletionTimestamp = &metav1.Time{Time: now()}
 	}
 
 	s := scheme(g)
@@ -163,7 +166,7 @@ func newFixture(t *testing.T, o options) *fixture {
 			Client:           mgmt,
 			TinkerbellClient: mgmt,
 			ClusterCache:     cache,
-			Now:              func() time.Time { return now },
+			Now:              now,
 		},
 	}
 }
@@ -265,7 +268,7 @@ func TestRemediationPowersOffThenOn(t *testing.T) {
 	rem := f.remediation(g)
 	g.Expect(rem.Status.Phase).To(Equal(infrastructurev1.RemediationPhaseWaiting))
 	g.Expect(rem.Status.LastRemediated).NotTo(BeNil())
-	g.Expect(rem.Status.LastRemediated.Time).To(BeTemporally("==", now))
+	g.Expect(rem.Status.LastRemediated.Time).To(BeTemporally("==", now()))
 }
 
 func TestRemediationSkipsTaintWhenClusterUnreachable(t *testing.T) {
@@ -288,7 +291,7 @@ func TestRemediationRetriesAfterTimeout(t *testing.T) {
 
 	f := newFixture(t, options{retryLimit: 2, status: infrastructurev1.TinkerbellRemediationStatus{
 		Phase:          infrastructurev1.RemediationPhaseWaiting,
-		LastRemediated: &metav1.Time{Time: now.Add(-601 * time.Second)},
+		LastRemediated: &metav1.Time{Time: now().Add(-601 * time.Second)},
 	}})
 
 	f.reconcile(g)
@@ -305,7 +308,7 @@ func TestRemediationKeepsWaitingBeforeTheTimeout(t *testing.T) {
 
 	f := newFixture(t, options{status: infrastructurev1.TinkerbellRemediationStatus{
 		Phase:          infrastructurev1.RemediationPhaseWaiting,
-		LastRemediated: &metav1.Time{Time: now.Add(-100 * time.Second)},
+		LastRemediated: &metav1.Time{Time: now().Add(-100 * time.Second)},
 	}})
 
 	res := f.reconcile(g)
@@ -319,7 +322,7 @@ func TestRemediationEscalatesAfterLastRetry(t *testing.T) {
 
 	f := newFixture(t, options{retryLimit: 1, status: infrastructurev1.TinkerbellRemediationStatus{
 		Phase:          infrastructurev1.RemediationPhaseWaiting,
-		LastRemediated: &metav1.Time{Time: now.Add(-601 * time.Second)},
+		LastRemediated: &metav1.Time{Time: now().Add(-601 * time.Second)},
 	}})
 
 	f.reconcile(g)

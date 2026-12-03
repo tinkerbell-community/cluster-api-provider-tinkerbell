@@ -102,6 +102,11 @@ func (scope *machineReconcileScope) reconcileDeprovision(hw *tinkv2.Hardware) (b
 		return false, fmt.Errorf("getting the deprovision Workflow: %w", err)
 	}
 
+	return scope.followDeprovision(hw, wf)
+}
+
+// followDeprovision acts on the state of the deprovision Workflow wf.
+func (scope *machineReconcileScope) followDeprovision(hw *tinkv2.Hardware, wf *tinkv2.Workflow) (bool, error) {
 	switch wf.Status.Metadata.Workflow.State {
 	case tinkv2.StateSuccess:
 		scope.eventf("DeprovisionSucceeded", "deprovision Workflow %s/%s succeeded on Hardware %s/%s", wf.Namespace, wf.Name, hw.Namespace, hw.Name)

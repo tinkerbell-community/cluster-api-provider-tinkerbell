@@ -256,6 +256,7 @@ tasks:
 	}
 }
 
+//nolint:unparam
 func validWorkflow(name, namespace string) *tinkv2.Workflow {
 	return &tinkv2.Workflow{
 		ObjectMeta: metav1.ObjectMeta{

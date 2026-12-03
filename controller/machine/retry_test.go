@@ -18,6 +18,7 @@ package machine_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/google/uuid"
@@ -57,11 +58,13 @@ func reconcileWithAttempts(cl client.Client, maxAttempts int) error {
 		MaxProvisioningAttempts: maxAttempts,
 	}
 
-	_, err := r.Reconcile(context.TODO(), ctrl.Request{
+	if _, err := r.Reconcile(context.TODO(), ctrl.Request{
 		NamespacedName: types.NamespacedName{Name: tinkerbellMachineName, Namespace: clusterNamespace},
-	})
+	}); err != nil {
+		return fmt.Errorf("reconciling: %w", err)
+	}
 
-	return err
+	return nil
 }
 
 // failedProvisioning returns a client holding a machine on its attempt-th provisioning attempt,

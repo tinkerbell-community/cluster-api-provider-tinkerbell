@@ -110,6 +110,7 @@ type testOptions struct {
 	HardwareAffinity *infrastructurev1.HardwareAffinity
 }
 
+//nolint:unparam
 func validHardware(name, uuid, ip string, options ...testOptions) *tinkv2.Hardware {
 	hw := &tinkv2.Hardware{
 		ObjectMeta: metav1.ObjectMeta{

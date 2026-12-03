@@ -39,7 +39,9 @@ import (
 )
 
 // waitingForPowerOff matches the errors deletion returns while the power-off Job runs.
-var waitingForPowerOff = Or(ContainSubstring("job.bmc"), ContainSubstring("bmc job"))
+func waitingForPowerOff() OmegaMatcher {
+	return Or(ContainSubstring("job.bmc"), ContainSubstring("bmc job"))
+}
 
 const (
 	dpNamespace = "dp"
@@ -174,7 +176,7 @@ func TestDeprovisionSuccessContinuesDeletion(t *testing.T) {
 	scope := deprovisionScope(t, deprovisionCase{withWorkflow: true, workflowState: tinkv2.StateSuccess})
 
 	// Powering off is waited for with an error, as before.
-	g.Expect(scope.DeleteMachineWithDependencies()).To(MatchError(waitingForPowerOff))
+	g.Expect(scope.DeleteMachineWithDependencies()).To(MatchError(waitingForPowerOff()))
 
 	g.Expect(dpGet(g, scope, dpMachine+"-deprovision", &tinkv2.Workflow{})).To(BeFalse(), "the deprovision Workflow is removed")
 	g.Expect(dpGet(g, scope, dpMachine+"-deprovision-wipe", &tinkv2.Task{})).To(BeFalse())
@@ -186,7 +188,7 @@ func TestDeprovisionSuccessContinuesDeletion(t *testing.T) {
 	g.Expect(hw.Annotations).NotTo(HaveKey(HardwareDeprovisionFailedAnnotation))
 
 	// The next pass does not deprovision again although the Hardware is still provisioned.
-	g.Expect(scope.DeleteMachineWithDependencies()).To(MatchError(waitingForPowerOff))
+	g.Expect(scope.DeleteMachineWithDependencies()).To(MatchError(waitingForPowerOff()))
 	g.Expect(dpGet(g, scope, dpMachine+"-deprovision", &tinkv2.Workflow{})).To(BeFalse())
 }
 
@@ -199,14 +201,16 @@ func TestDeprovisionFailureQuarantinesHardware(t *testing.T) {
 			g := NewWithT(t)
 
 			scope := deprovisionScope(t, deprovisionCase{withWorkflow: true, workflowState: state})
-			g.Expect(scope.DeleteMachineWithDependencies()).To(MatchError(waitingForPowerOff), "deletion goes on")
+			g.Expect(scope.DeleteMachineWithDependencies()).To(MatchError(waitingForPowerOff()), "deletion goes on")
 
 			hw := &tinkv2.Hardware{}
 			g.Expect(dpGet(g, scope, dpHardware, hw)).To(BeTrue())
 			g.Expect(hw.Annotations).To(HaveKeyWithValue(HardwareDeprovisionFailedAnnotation, ContainSubstring("wipefs: device busy")))
 			g.Expect(dpGet(g, scope, dpMachine+"-poweroff", &rufiov2.Job{})).To(BeTrue())
 			g.Expect(scope.tinkerbellMachine.Annotations).To(HaveKeyWithValue(DeprovisionResultAnnotation, deprovisionFailed))
-			g.Expect(scope.recorder.(*record.FakeRecorder).Events).To(Receive(ContainSubstring("Deprovision")))
+			recorder, ok := scope.recorder.(*record.FakeRecorder)
+			g.Expect(ok).To(BeTrue())
+			g.Expect(recorder.Events).To(Receive(ContainSubstring("Deprovision")))
 		})
 	}
 }
@@ -231,7 +235,7 @@ func TestDeprovisionSkippedWhenNeverProvisioned(t *testing.T) {
 	g := NewWithT(t)
 
 	scope := deprovisionScope(t, deprovisionCase{notProvisioned: true})
-	g.Expect(scope.DeleteMachineWithDependencies()).To(MatchError(waitingForPowerOff))
+	g.Expect(scope.DeleteMachineWithDependencies()).To(MatchError(waitingForPowerOff()))
 
 	g.Expect(dpGet(g, scope, dpMachine+"-deprovision", &tinkv2.Workflow{})).To(BeFalse())
 	g.Expect(dpGet(g, scope, dpMachine+"-poweroff", &rufiov2.Job{})).To(BeTrue())

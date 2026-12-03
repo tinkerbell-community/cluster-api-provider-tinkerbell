@@ -30,7 +30,10 @@ import (
 	infrastructurev1 "github.com/tinkerbell/cluster-api-provider-tinkerbell/api/v1beta2"
 )
 
-const selectionNamespace = "selection"
+const (
+	selectionNamespace = "selection"
+	selectionMachine   = "m"
+)
 
 func selectionHardware(name string, labels, annotations map[string]string) *tinkv2.Hardware {
 	return &tinkv2.Hardware{
@@ -43,12 +46,12 @@ func selectionHardware(name string, labels, annotations map[string]string) *tink
 	}
 }
 
-func selectionScope(cl client.Client, machineName string) *machineReconcileScope {
+func selectionScope(cl client.Client) *machineReconcileScope {
 	return &machineReconcileScope{
 		ctx:              context.Background(),
 		tinkerbellClient: cl,
 		tinkerbellMachine: &infrastructurev1.TinkerbellMachine{
-			ObjectMeta: metav1.ObjectMeta{Name: machineName, Namespace: selectionNamespace},
+			ObjectMeta: metav1.ObjectMeta{Name: selectionMachine, Namespace: selectionNamespace},
 		},
 	}
 }
@@ -67,7 +70,7 @@ func TestHardwareForMachineSkipsQuarantinedHardware(t *testing.T) {
 			selectionHardware("c-usable", nil, nil),
 		)
 
-		hw, err := selectionScope(cl, "m").hardwareForMachine()
+		hw, err := selectionScope(cl).hardwareForMachine()
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(hw.Name).To(Equal("c-usable"))
 	})
@@ -81,7 +84,7 @@ func TestHardwareForMachineSkipsQuarantinedHardware(t *testing.T) {
 			selectionHardware("b-deprovision-failed", nil, map[string]string{HardwareDeprovisionFailedAnnotation: "wipe failed"}),
 		)
 
-		_, err := selectionScope(cl, "m").hardwareForMachine()
+		_, err := selectionScope(cl).hardwareForMachine()
 		g.Expect(err).To(MatchError(ErrNoHardwareAvailable))
 	})
 
@@ -91,12 +94,12 @@ func TestHardwareForMachineSkipsQuarantinedHardware(t *testing.T) {
 
 		cl := newHardwareTestClient(g,
 			selectionHardware("claimed", map[string]string{
-				HardwareOwnerNameLabel:      "m",
+				HardwareOwnerNameLabel:      selectionMachine,
 				HardwareOwnerNamespaceLabel: selectionNamespace,
 			}, map[string]string{HardwareDisabledAnnotation: "maintenance started after the claim"}),
 		)
 
-		hw, err := selectionScope(cl, "m").hardwareForMachine()
+		hw, err := selectionScope(cl).hardwareForMachine()
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(hw.Name).To(Equal("claimed"))
 	})
@@ -107,7 +110,7 @@ func failureDomainHardware(name, domain string) *tinkv2.Hardware {
 }
 
 func scopeInFailureDomain(cl client.Client, domain string) *machineReconcileScope {
-	scope := selectionScope(cl, "m")
+	scope := selectionScope(cl)
 	scope.machine = &clusterv1.Machine{Spec: clusterv1.MachineSpec{FailureDomain: domain}}
 	scope.tinkerbellMachine.Spec.HardwareAffinity = &infrastructurev1.HardwareAffinity{
 		Required: []infrastructurev1.HardwareAffinityTerm{{
