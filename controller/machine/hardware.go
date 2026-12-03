@@ -45,6 +45,15 @@ const (
 	// namespace, run in order to provision the machine that selects this Hardware. It
 	// overrides the cluster's tasks or template, and is overridden by the machine's own.
 	HardwareTaskRefsAnnotation = "hardware.tinkerbell.org/capt-task-refs"
+
+	// HardwareDisabledAnnotation is Tinkerbell's maintenance marker. Hardware carrying it is never
+	// selected for a machine; Hardware a machine already holds keeps it. Its value is a reason.
+	HardwareDisabledAnnotation = "tinkerbell.org/disabled"
+
+	// HardwareDeprovisionFailedAnnotation is written when a machine's deprovision Workflow did not
+	// succeed, so the Hardware may still hold the previous machine's data. Hardware carrying it is
+	// never selected until an operator removes it. Its value says what failed.
+	HardwareDeprovisionFailedAnnotation = "hardware.tinkerbell.org/capt-deprovision-failed"
 )
 
 var (
@@ -398,6 +407,8 @@ func (scope *machineReconcileScope) hardwareForMachine() (*tinkv2.Hardware, erro
 		matchingHardware = append(matchingHardware, matched.Items...)
 	}
 
+	matchingHardware = slices.DeleteFunc(matchingHardware, func(hw tinkv2.Hardware) bool { return !selectable(&hw) })
+
 	// finally sort by our preferred affinity terms
 	cmp, err := byHardwareAffinity(matchingHardware, hardwareSelector.Preferred)
 	if err != nil {
@@ -411,6 +422,15 @@ func (scope *machineReconcileScope) hardwareForMachine() (*tinkv2.Hardware, erro
 	}
 	// nothing was found
 	return nil, ErrNoHardwareAvailable
+}
+
+// selectable reports whether hw may be claimed by a machine: it is neither in maintenance nor
+// waiting for an operator after a failed deprovision.
+func selectable(hw *tinkv2.Hardware) bool {
+	_, disabled := hw.Annotations[HardwareDisabledAnnotation]
+	_, quarantined := hw.Annotations[HardwareDeprovisionFailedAnnotation]
+
+	return !disabled && !quarantined
 }
 
 // assignedHardware returns hardware that is already assigned. In the event of no hardware being assigned, it returns
