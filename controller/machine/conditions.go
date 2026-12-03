@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -27,6 +28,7 @@ import (
 	"sigs.k8s.io/cluster-api/util/conditions"
 
 	infrastructurev1 "github.com/tinkerbell/cluster-api-provider-tinkerbell/api/v1beta2"
+	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/metrics"
 )
 
 // setCondition records a condition on the TinkerbellMachine. It is written by the next patch.
@@ -134,6 +136,17 @@ func (scope *machineReconcileScope) reportWorkflow(wf *tinkv2.Workflow) {
 // setProvisioned records that the machine is installed.
 func (scope *machineReconcileScope) setProvisioned() {
 	scope.setCondition(infrastructurev1.ProvisionedCondition, metav1.ConditionTrue, infrastructurev1.ProvisionedReason, "")
+}
+
+// observeProvisioned counts a succeeded provisioning Workflow and observes how long it took
+// from the Hardware claim, which the HardwareSelected condition's transition time records.
+func (scope *machineReconcileScope) observeProvisioned() {
+	metrics.Workflows.WithLabelValues(metrics.ResultSucceeded).Inc()
+
+	if selected := conditions.Get(scope.tinkerbellMachine, infrastructurev1.HardwareSelectedCondition); selected != nil &&
+		selected.Status == metav1.ConditionTrue && !selected.LastTransitionTime.IsZero() {
+		metrics.ProvisioningDuration.Observe(time.Since(selected.LastTransitionTime.Time).Seconds())
+	}
 }
 
 // setDeleting records the step deletion is at.

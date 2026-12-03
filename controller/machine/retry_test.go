@@ -22,6 +22,7 @@ import (
 
 	"github.com/google/uuid"
 	. "github.com/onsi/gomega" //nolint:revive // one day we will remove gomega
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -37,6 +38,7 @@ import (
 	infrastructurev1 "github.com/tinkerbell/cluster-api-provider-tinkerbell/api/v1beta2"
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller"
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/machine"
+	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/metrics"
 )
 
 // reconcileWithAttempts reconciles the test machine with the given --max-provisioning-attempts.
@@ -120,9 +122,10 @@ func TestFailedWorkflowIsRecreated(t *testing.T) {
 	for name, tc := range map[string]struct {
 		state  tinkv2.State
 		reason string
+		result string
 	}{
-		"failed":    {state: tinkv2.StateFailed, reason: infrastructurev1.WorkflowFailedReason},
-		"timed_out": {state: tinkv2.StateTimeout, reason: infrastructurev1.WorkflowTimedOutReason},
+		"failed":    {state: tinkv2.StateFailed, reason: infrastructurev1.WorkflowFailedReason, result: metrics.ResultFailed},
+		"timed_out": {state: tinkv2.StateTimeout, reason: infrastructurev1.WorkflowTimedOutReason, result: metrics.ResultTimedOut},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -130,7 +133,14 @@ func TestFailedWorkflowIsRecreated(t *testing.T) {
 
 			cl := failedProvisioning(t, 1, tc.state, false)
 
+			retriesBefore := testutil.ToFloat64(metrics.ProvisioningRetries)
+			workflowsBefore := testutil.ToFloat64(metrics.Workflows.WithLabelValues(tc.result))
+
 			g.Expect(reconcileWithAttempts(cl, 3)).To(Succeed(), "a retried Workflow is not a reconcile error")
+
+			// Other tests run in parallel and count too, so only growth is certain.
+			g.Expect(testutil.ToFloat64(metrics.ProvisioningRetries)).To(BeNumerically(">=", retriesBefore+1))
+			g.Expect(testutil.ToFloat64(metrics.Workflows.WithLabelValues(tc.result))).To(BeNumerically(">=", workflowsBefore+1))
 			g.Expect(workflowExists(g, cl)).To(BeFalse(), "the failed Workflow is removed")
 
 			err := cl.Get(context.Background(), types.NamespacedName{Name: tinkerbellMachineName + "-install", Namespace: clusterNamespace}, &tinkv2.Task{})

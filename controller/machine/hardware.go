@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	infrastructurev1 "github.com/tinkerbell/cluster-api-provider-tinkerbell/api/v1beta2"
+	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/metrics"
 )
 
 const (
@@ -297,6 +298,8 @@ func (scope *machineReconcileScope) takeHardwareOwnership(hw *tinkv2.Hardware) e
 
 		return fmt.Errorf("claiming Hardware ownership: %w", err)
 	}
+
+	metrics.HardwareClaims.Inc()
 
 	return nil
 }

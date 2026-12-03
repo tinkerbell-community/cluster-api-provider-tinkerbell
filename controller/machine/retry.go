@@ -25,6 +25,7 @@ import (
 	"sigs.k8s.io/cluster-api/util/conditions"
 
 	infrastructurev1 "github.com/tinkerbell/cluster-api-provider-tinkerbell/api/v1beta2"
+	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/metrics"
 )
 
 // DefaultMaxProvisioningAttempts is how many Workflows CAPT creates to provision a machine
@@ -52,9 +53,9 @@ func (scope *machineReconcileScope) retryProvisioning(wf *tinkv2.Workflow) error
 	// A machine created by an earlier CAPT has no count; its Workflow is its first attempt.
 	attempts := max(scope.tinkerbellMachine.Status.ProvisioningAttempts, 1)
 
-	outcome, reason := "failed", infrastructurev1.WorkflowFailedReason
+	outcome, reason, result := "failed", infrastructurev1.WorkflowFailedReason, metrics.ResultFailed
 	if wf.Status.Metadata.Workflow.State == tinkv2.StateTimeout {
-		outcome, reason = "timed out", infrastructurev1.WorkflowTimedOutReason
+		outcome, reason, result = "timed out", infrastructurev1.WorkflowTimedOutReason, metrics.ResultTimedOut
 	}
 
 	detail := workflowStatusMessage(wf)
@@ -68,6 +69,7 @@ func (scope *machineReconcileScope) retryProvisioning(wf *tinkv2.Workflow) error
 				limit, wf.Namespace, wf.Name, outcome, detail))
 
 		if previous == nil || previous.Reason != infrastructurev1.ProvisioningRetryLimitReachedReason {
+			metrics.Workflows.WithLabelValues(result).Inc()
 			scope.warnf(infrastructurev1.ProvisioningRetryLimitReachedReason,
 				"Workflow %s/%s %s on the last of %d attempts, giving up: %s", wf.Namespace, wf.Name, outcome, limit, detail)
 		}
@@ -79,6 +81,9 @@ func (scope *machineReconcileScope) retryProvisioning(wf *tinkv2.Workflow) error
 		fmt.Sprintf("attempt %d of %d %s, retrying: %s", attempts, limit, outcome, detail))
 	scope.warnf(reason, "Workflow %s/%s %s (attempt %d of %d), recreating it: %s",
 		wf.Namespace, wf.Name, outcome, attempts, limit, detail)
+
+	metrics.Workflows.WithLabelValues(result).Inc()
+	metrics.ProvisioningRetries.Inc()
 
 	// The next attempt counts from here, also for a machine an earlier CAPT left uncounted.
 	scope.tinkerbellMachine.Status.ProvisioningAttempts = attempts
