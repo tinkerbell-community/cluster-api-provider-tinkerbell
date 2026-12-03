@@ -2,12 +2,20 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Discovery. Nothing here is decided or scheduled. |
+| Status | Discovery, revision 2. Revision 1's Tier 1 is built on unreleased branches; section 9 re-baselines and re-ranks. |
+| Revisions | 1: 2026-12-03, the inventory and ranking (sections 1–8). 2: 2026-12-03, progress, verified claims and a new ranking (section 9). |
 | Date | 2026-12-03 |
 | Covers | Metal3: Cluster API Provider Metal3 (CAPM3), IP Address Manager (IPAM), Bare Metal Operator (BMO), Ironic Standalone Operator (IrSO), metal3-docs proposals. Ours: CAPT, the Tinkerbell fork (incl. Rufio, Smee, Tootles), CABPT, CACPPT, the runtime-extensions repo, the UniFi IPAM provider. |
 | Window | 2025-12-03 to 2026-12-03 ("the past year") |
 
 ## Summary
+
+**Revision 2 in brief.** Seven of the eight Cluster API gaps below, plus defects 1–6, are now built on unreleased
+branches; none has run on hardware, and the cluster still runs the versions from before. Checking what revision 1 left
+unverified changed the ranking: BIOS and firmware management drops out, because bmclib cannot do it on our BMCs (Intel
+AMT, IP-KVMs speaking Redfish, OpenBMC), and RAID and Redfish event subscriptions have no bmclib support at all. What
+comes next is a hardware test and release of what was built, a `wipe` Action, a BMC reset operation in Rufio, and making
+`clusterctl move` safe, since the bootstrap-from-scratch path uses it. Section 9 has the detail.
 
 **What Metal3 shipped in the past year.** CAPM3 v1.12–v1.14 and BMO v0.12–v0.14 are released; CAPM3 v1.15 and BMO v0.15
 are in beta. The big themes:
@@ -63,11 +71,12 @@ are in beta. The big themes:
 
 **Recommended investigations, in order:**
 
-1. Failure domains in CAPT.
-2. Reboot-first remediation for MachineHealthChecks.
-3. Deprovision cleaning and node reuse: finish the two unreleased branches and add a generic wipe Task.
-4. Bounded re-provisioning after a failed Workflow, together with fixing Action retries.
-5. CAPT conditions and metrics.
+1. Failure domains in CAPT. *(Built, revision 2.)*
+2. Reboot-first remediation for MachineHealthChecks. *(Built.)*
+3. Deprovision cleaning and node reuse: finish the two unreleased branches and add a generic wipe Task. *(Deprovision
+   Tasks built; no wipe Action yet.)*
+4. Bounded re-provisioning after a failed Workflow, together with fixing Action retries. *(Built.)*
+5. CAPT conditions and metrics. *(Built.)*
 
 Section 6 has the full ranking and the features judged not worth pursuing.
 
@@ -472,3 +481,218 @@ These came out of reading our code for the inventory. They stand on their own, i
 4. Is a second network (storage, management VLAN) planned? That decides item 6.
 5. Which runtime-extensions components are deployed? That decides where items 7 and 10 belong.
 6. Should any of this be offered upstream to Tinkerbell and CAPT, or stay in the forks?
+
+Revision 2 answers what the deployment configuration can answer (9.4) and lists what is still open (9.6).
+
+## 9. Revision 2: progress, verified claims and what next
+
+Revision 1 ranked the features. Since then its Tier 1, two Tier 2 items and most defects were built. This revision
+records that, checks the claims revision 1 left unverified, answers the open questions the deployment configuration can
+answer, and ranks what is left. Sources were read at: CAPT `feat/metal3-parity` `c57f07b`, the Tinkerbell fork
+`v1alpha2-migration` `d5469733`, bmclib `91650ff76c1a` (the fork pins its descendant `a526f8bda833`, which differs only
+in Redfish boot-device code), both actions repositories, the runtime-extensions repository, and the deployment
+Terraform. Nothing was run against a cluster or a BMC.
+
+### 9.1 Built since revision 1
+
+None of this is released or deployed. The cluster still runs CAPT v0.10.1, CABPT v0.10.4, CACPPT v0.11.1, Tinkerbell
+v0.28.8 and the UniFi provider v0.5.2.
+
+| Revision 1 item | What was built | Where | State |
+| --- | --- | --- | --- |
+| 1. Failure domains | `TinkerbellCluster.spec.failureDomains` copied to status; Hardware label `infrastructure.cluster.x-k8s.io/failure-domain`; strict match on `Machine.spec.failureDomain`; `status.failureDomain` | CAPT `feat/metal3-parity` | Unreleased |
+| 2. Reboot-first remediation | `TinkerbellRemediation` and its template: power cycle through Rufio Jobs, `out-of-service` taint, wait for the Node, retry, then `OwnerRemediated=False` | CAPT `feat/metal3-parity` | Unreleased |
+| 3. Deprovision cleaning and node reuse | `TinkerbellMachine.spec.deprovision` Tasks run before the Hardware is released; a failure quarantines the Hardware. CABPT `resetOnDelete` and CAPT `reuseInstalledImage` rebased; CABPT absorbs `spec.deprovision` changes in place | CAPT `feat/metal3-parity`; CABPT `feat/reset-on-delete`, `feat/allow-deprovision`; CAPT `feat/reuse-installed-image` | Unreleased; no wipe Action (9.3.2) |
+| 4. Bounded re-provisioning | `--max-provisioning-attempts` (default 3) and `status.provisioningAttempts`; a Workflow that failed after all its Actions succeeded is never re-imaged | CAPT `feat/metal3-parity` | Unreleased |
+| 5. Conditions and metrics | `HardwareSelected`, `Provisioned`, `Deleting` and a v1beta2 `Ready` summary; six `capt_*` metrics | CAPT `feat/metal3-parity` | Unreleased |
+| 7. Hardware-to-Node label sync | `nodeLabelSync` by prefix, through CAPI's ClusterCache | CAPT `feat/metal3-parity` | Unreleased |
+| 9. Reboot requests, BMC health | `bmc.tinkerbell.org/reboot` annotation, turned into exactly one Rufio Job; a `Healthy` condition on Hardware, absent when nothing reports health | Tinkerbell `v1alpha2-migration` | Pushed, unreleased |
+| Defect 1, BMC TLS | `--rufio-verify-bmc-tls` and `--rufio-bmc-ca-file`, off by default; a verified connection never falls back to IPMI or AMT | Tinkerbell `v1alpha2-migration` | Pushed, unreleased |
+| Defect 2, Action retries | `retries` carried to the agent (protocol field 13) | Tinkerbell `v1alpha2-migration` | Pushed, unreleased |
+| Defect 3, `tinkerbell.org/disabled` | CAPT never selects disabled Hardware, or Hardware whose deprovision failed | CAPT `feat/metal3-parity` | Tinkerbell itself still ignores it |
+| Defect 4, zero timeout | No deadline when `timeoutSeconds` is 0 | Tinkerbell `v1alpha2-migration` | Pushed, unreleased |
+| Defect 5, UniFi release | `IPPool.spec.releasePolicy: Retain` (default) or `ClearReservation`; never deletes the client record | UniFi `feat/release-policy` | Unreleased |
+| Defect 6, failed Workflow | As item 4 | CAPT `feat/metal3-parity` | Unreleased |
+| Defect 7, stale docs | `templating.md` uses `spec.arch`; new CAPT docs on machine lifecycle, failure domains, remediation and deprovisioning; Rufio BMC TLS doc | CAPT, Tinkerbell | The runtime-extensions `architecture.md` and the UniFi README (username and password) are still stale |
+
+The Tinkerbell fork also gained, on the same branch, a NoCloud `network-config` built from the Hardware's static
+addresses, which is unrelated to Metal3.
+
+### 9.2 Known limits of what was built
+
+- Nothing has run on hardware: the remediation power cycle, deprovision Workflows and the reboot annotation most need it.
+- `TinkerbellMachine.status.failureDomain` is informational. CAPI v1.12 reads only `spec.failureDomain`.
+- CAPT metrics can double count when the controller's cache is stale.
+- `Healthy` keeps its last value while the BMC is unreachable or inventory collection is off.
+- Action retries: the Kubernetes agent runtime can pick up the previous attempt's failed Job, and containerd leaves failed
+  containers behind.
+- Reboot Jobs are not serialized with other Jobs for the same BMC.
+- With TLS verification on, Intel AMT works only when `preferredOrder` names it, and Rufio does not use bmclib's
+  certificate pinning (`WithPinnedCert`) for AMT's self-signed certificates.
+- Unknown: whether UniFi's duplicate fixed-IP check counts a disabled reservation.
+
+### 9.3 Claims revision 1 left unverified
+
+#### 9.3.1 What our BMCs can do through bmclib
+
+Revision 1 said bmclib "has BIOS get/set and firmware install for some vendors". At `91650ff76c1a`, by provider:
+
+| Operation | Providers that implement it | Rufio today |
+| --- | --- | --- |
+| Power, boot device | All; Intel AMT boot device is one-shot only; RPC and Home Assistant are power only | Job operations |
+| Virtual media | Redfish; Intel AMT partially (UEFI HTTPS boot; IDE-R/USB-R are not in bmclib) | Job operation |
+| Inventory | Redfish, OpenBMC, ASRock Rack, Supermicro, Dell; Intel AMT partially | Periodic inventory |
+| BMC reset | Redfish, OpenBMC, ASRock Rack, IPMI, Supermicro, Dell | **Not exposed** |
+| BIOS settings get, set, reset | Redfish, Supermicro, Dell (and Lenovo). Not OpenBMC's own provider, not AMT, not IPMI | Not exposed |
+| Secure boot | Redfish, Supermicro, Dell | Not exposed |
+| Firmware install | Vendor-specific: Dell, Supermicro, ASRock Rack, Lenovo; OpenBMC for BIOS and BMC images only. **Not generic Redfish** | Not exposed |
+| BMC users | Redfish; partial on AMT (admin password), ASRock Rack, IPMI (read) | Not exposed |
+| RAID | **None** | — |
+| Redfish event subscriptions | **None** | — |
+
+For our fleet (9.4):
+
+- **Intel AMT** offers power, one-shot boot, HTTPS boot and inventory. No BIOS, firmware, secure boot or BMC reset.
+- **IP-KVMs that speak Redfish**, such as the NanoKVMs in front of several workers, switch power. They cannot change the
+  host's BIOS or firmware, whatever the protocol offers.
+- **OpenBMC on the X570D4I-2T** offers power, BMC reset, inventory and BIOS or BMC firmware install. The generic Redfish
+  operations (BIOS settings, secure boot, virtual media) are unverified on its bmcweb. bmclib's BIOS read returns an empty
+  result, without an error, for a system path it does not recognise.
+
+Effort to expose more in Rufio. Adding a Job operation touches the operation type and its exactly-one rule, the
+dispatch, the completion check (which only polls power today) and the generated CRD.
+
+- BMC reset: S.
+- BIOS settings read into Hardware status: M.
+- BIOS set, which needs a reboot and a verification: M.
+- Firmware install: L, vendor-specific, with ten-minute deadlines and a local image.
+
+#### 9.3.2 A wipe Action
+
+- No dedicated wipe Action exists in either actions repository.
+- `rootio wipe` zeroes the first GiB of every disk named in `metadata.json`.
+- CAPT's test fixture refers to `quay.io/tinkerbell/actions/wipe:latest`, which nothing builds.
+- A deprovision Task can wipe today with a generic image (util-linux, `wipefs -a` and `blkdiscard`), ranging over the
+  Hardware's `storageDevices`. The docker and containerd agent runtimes run privileged; the Kubernetes runtime does not.
+- A dedicated Action is S: a static Go binary that clears the first and last MiB and issues a discard, built like
+  `talos2disk`.
+- Main risk: erasing the boot medium. It needs an explicit device list or a deny-list.
+
+#### 9.3.3 `clusterctl move`
+
+Revision 1 marked this Unknown. The deployment's bootstrap-from-scratch mode runs `clusterctl move` from a temporary
+cluster (9.4), so it matters.
+
+- CAPT sets no `clusterctl.cluster.x-k8s.io/move` or `block-move` labels. Its Cluster-owned objects (TinkerbellCluster,
+  TinkerbellMachine, the IPAddressClaims it owns) move through owner references.
+- Hardware, Workflows, Tasks and bmc Jobs stay where Tinkerbell runs. CAPT finds them by name and namespace labels, so
+  those links survive a move.
+- **Breaks:**
+  - When Tinkerbell runs in the same cluster, CAPT makes the TinkerbellMachine the controller owner of its Workflows and
+    Tasks. After a move, the garbage collector in the source cluster can delete a Workflow still in progress.
+  - No `block-move` is set while provisioning, so a move can land mid-Workflow.
+  - `status` does not travel. `provisioningAttempts` resets, which grants extra retries. Readiness comes back from the
+    Hardware's `provisioned` annotation.
+- Unverified: whether `TinkerbellRemediation` objects and the IPAM pools move. A `clusterctl move --dry-run` on kind
+  answers it.
+- Effort M: `block-move` while a Workflow runs, labels instead of owner references for Tinkerbell objects, a kind
+  end-to-end test, and docs.
+
+#### 9.3.4 Exclusive use of Hardware
+
+- Workflows come from CAPT, from tink auto-enrollment and by hand.
+- Nothing ensures one active Workflow per Hardware. When an agent has several, tink-server serves the first Pending or
+  Running one it lists.
+- CAPT's claim is exclusive among CAPT machines (an optimistic-lock patch on the owner label). That is not Workflow
+  exclusivity.
+- The runtime-extensions Workflow gate:
+  - It checks only that a CAPT-created Workflow names a Hardware with an operating system.
+  - It is registered for `tinkerbell.org/v1alpha1` with `matchPolicy: Equivalent`. That works while `v1alpha1` is still
+    served, because the API server converts `v1alpha2` requests for it.
+  - Once `v1alpha1` is removed, the rule matches nothing and the gate stops silently. This is inferred from the
+    configuration, not tested.
+- Design, M: a create-time check in tink, or in the gate after porting it to `v1alpha2`, that refuses a second
+  non-terminal Workflow for the same Hardware unless it has the same owner. Enrollment checks the same rule.
+- Main risk: a stale lock that wedges a Hardware.
+
+#### 9.3.5 Smaller host-layer items
+
+| Item | Today | Where it would live | Effort |
+| --- | --- | --- | --- |
+| Desired power state (Metal3 `online`) | Rufio's Hardware reconciler only observes | A Hardware field that Rufio enforces through Jobs | S–M; conflicts with CAPT's own power handling and `reuseInstalledImage` |
+| Provisioning concurrency limit | None | A CAPT flag checked before creating a Workflow | S; little value for eight machines |
+| BMC credential change | Already picked up at the next poll; no Secret watch | A Secret watch mapped to Hardware | S |
+
+#### 9.3.6 Several addresses per machine
+
+- CAPT claims one address per machine, for the primary interface, and writes one IPv4 and one IPv6 per MAC.
+- `talosmeta` already renders several interfaces, bonds and one VLAN per address.
+- The change is M: a list of pool references keyed by interface (MAC, role or index), a claim per entry, and an
+  aggregate condition. Roles need a Hardware labelling convention that does not exist yet.
+- Worth it only with a second network (9.4).
+
+### 9.4 What the deployment configuration answers
+
+From the deployment Terraform, read only. The configuration is not proof of what runs.
+
+- **Fleet:**
+  - Three arm64 control plane machines and three amd64 workers, all reached through Redfish endpoints; several of the
+    workers sit behind NanoKVMs.
+  - One amd64 worker with Intel AMT (NUC 15).
+  - One amd64 worker with OpenBMC (X570D4I-2T).
+  - No IPMI, RPC or Home Assistant BMC is configured. All boot UEFI.
+- **Failure domains (question 1):** nothing records a physical grouping. One PDU and one power strip have generically
+  named outlets, and one IP pool serves every machine. Failure domains have nothing to map to yet.
+- **Remediation (question 2):**
+  - The control plane MachineHealthCheck never remediates (`unhealthyLessThanOrEqualTo: 0`); CACPPT's own remediation
+    settings are configured.
+  - Worker checks remediate one at a time by replacing the Machine, which re-images it.
+  - `TinkerbellRemediation` would slot into the worker checks' `remediation.templateRef`.
+- **BMC coverage (question 3):** see 9.3.1. Only the OpenBMC board could use BIOS or firmware management.
+- **Second network (question 4):** none today. The X570D4I-2T's second 10 GbE port is cabled but held down. A NAS VLAN
+  appears only in a comment.
+- **Runtime extensions (question 5):** no Terraform workspace deploys them, so whether they run cannot be told from
+  configuration. The chart enables the Workflow gate by default.
+- **Pivot:** an optional bootstrap mode (off by default) builds a temporary cluster, installs the first control plane,
+  then runs `clusterctl init` and `clusterctl move`. Day-to-day operation uses no move.
+- **Feature gates:** InPlaceUpdates, RuntimeSDK, MachinePool and ClusterTopology are on, as the in-place work needs.
+
+### 9.5 What to investigate next
+
+**Tier 1, next:**
+
+1. **Hardware-test and release what was built** (S–M). One worker of each BMC type: a remediation power cycle, a
+   deprovision Task, a reboot annotation and a forced Workflow failure. Then release CAPT, the Tinkerbell fork, the
+   UniFi provider and CABPT, and point the worker MachineHealthChecks at a `TinkerbellRemediationTemplate`.
+2. **A `wipe` Action and an example deprovision Task** (S). This completes revision 1's item 3. Default to an explicit
+   device list.
+3. **BMC reset as a Rufio Job operation** (S). The providers we use support it. It is the step before cutting power at
+   the PDU when a BMC misbehaves but still answers, and remediation can use it when `Healthy` is false.
+4. **Make `clusterctl move` safe for CAPT** (M), because the pivot bootstrap uses it: `block-move` while a Workflow runs,
+   label-only links to Tinkerbell objects, and a dry-run test that includes the new remediation objects.
+
+**Tier 2, when the condition is met:**
+
+5. **Port the runtime-extensions Workflow gate to `v1alpha2`** (S), if the extensions are deployed. Do it before
+   `v1alpha1` stops being served.
+6. **One active Workflow per Hardware** (M), after item 5.
+7. **Several addresses per machine** (M), if the second network goes ahead.
+8. **A Secret watch for BMC credentials** (S). Small, but only a convenience.
+
+**Dropped or deferred, with the reason:**
+
+- **BIOS settings and firmware through Rufio.** Our BMCs cannot do it (9.3.1). Revisit only for the OpenBMC board, and
+  only after confirming its bmcweb exposes BIOS attributes, starting read-only.
+- **RAID and Redfish event subscriptions.** bmclib has neither.
+- **Desired power state.** It conflicts with CAPT's own power handling, and nothing needs it today.
+- **A provisioning concurrency limit.** It is irrelevant at this fleet size.
+- **Configuring failure domains.** They are built, but there is no physical grouping to express.
+
+### 9.6 Questions still for the owner
+
+1. Which machine of each BMC type can be used for the hardware test in 9.5, item 1?
+2. Should remediation start with workers only? The control plane check never remediates today.
+3. Are the runtime extensions deployed? That decides items 5 and 6.
+4. Is a second network wanted on the X570D4I-2T (its held-down 10 GbE port, the NAS VLAN)? That decides item 7.
+5. Is there a physical grouping (PDU against power strip, switch) worth expressing as failure domains?
+6. Revision 1's question 6 stands: upstream, or the forks only?
