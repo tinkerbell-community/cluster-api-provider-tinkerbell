@@ -1,0 +1,128 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+  name: tinkerbellremediations.infrastructure.cluster.x-k8s.io
+spec:
+  group: infrastructure.cluster.x-k8s.io
+  names:
+    categories:
+    - cluster-api
+    kind: TinkerbellRemediation
+    listKind: TinkerbellRemediationList
+    plural: tinkerbellremediations
+    singular: tinkerbellremediation
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - description: Remediation phase
+      jsonPath: .status.phase
+      name: Phase
+      type: string
+    - description: Power cycles done
+      jsonPath: .status.retryCount
+      name: Retries
+      type: integer
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1beta2
+    schema:
+      openAPIV3Schema:
+        description: |-
+          TinkerbellRemediation is a request to remediate an unhealthy machine by power cycling it
+          through its BMC. A MachineHealthCheck whose spec.remediation.templateRef names a
+          TinkerbellRemediationTemplate creates one, named after the unhealthy Machine, and deletes it
+          once the Machine is healthy again.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: TinkerbellRemediationSpec defines how an unhealthy machine
+              is remediated.
+            properties:
+              strategy:
+                description: Strategy is how the machine is remediated.
+                properties:
+                  retryLimit:
+                    default: 1
+                    description: |-
+                      RetryLimit is how many power cycles are tried before the machine is handed back to its
+                      owner to be replaced.
+                    format: int32
+                    maximum: 10
+                    minimum: 1
+                    type: integer
+                  timeoutSeconds:
+                    default: 600
+                    description: |-
+                      TimeoutSeconds is how long to wait after a power cycle for the MachineHealthCheck to find
+                      the machine healthy again.
+                    format: int32
+                    minimum: 120
+                    type: integer
+                  type:
+                    default: Reboot
+                    description: |-
+                      Type is the remediation. Reboot, the only one, hard power cycles the machine through its
+                      BMC.
+                    enum:
+                    - Reboot
+                    type: string
+                type: object
+            type: object
+          status:
+            description: TinkerbellRemediationStatus is what the remediation has done
+              so far.
+            properties:
+              lastRemediated:
+                description: LastRemediated is when the machine was last powered on
+                  again.
+                format: date-time
+                type: string
+              message:
+                description: Message describes the current step, or why the Machine
+                  was escalated.
+                type: string
+              outOfServiceTaintAdded:
+                description: |-
+                  OutOfServiceTaintAdded records that the remediation put the
+                  node.kubernetes.io/out-of-service taint on the Node, so that it removes it again.
+                type: boolean
+              phase:
+                description: |-
+                  Phase is Running while a power cycle is in progress, Waiting while the machine has been
+                  powered on again and may recover, and Escalated once the Machine was handed to its owner.
+                enum:
+                - Running
+                - Waiting
+                - Escalated
+                type: string
+              retryCount:
+                description: RetryCount is how many power cycles have completed without
+                  the machine recovering.
+                format: int32
+                type: integer
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

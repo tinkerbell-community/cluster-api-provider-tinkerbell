@@ -6,34 +6,20 @@ import (
 	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	rufiov2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell/bmc"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/tinkerbell/cluster-api-provider-tinkerbell/pkg/bmcjob"
 )
 
-// newBMCJob returns a bmc Job named name that runs operations against hw's BMC, in order.
-//
-// The Job references the Hardware rather than carrying a connection: Rufio resolves the BMC
-// from it, whether the Hardware has its own spec.bmc.connection or, for Hardware created
-// through v1alpha1, a bmcRef to a deprecated bmc Machine (see hasBMC).
+// newBMCJob returns a Job in the machine's Tinkerbell namespace that runs operations against
+// hw's BMC.
 func (scope *machineReconcileScope) newBMCJob(name string, hw *tinkv2.Hardware, operations ...rufiov2.Operations) *rufiov2.Job {
-	return &rufiov2.Job{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: scope.tinkerbellNamespace(),
-		},
-		Spec: rufiov2.JobSpec{
-			HardwareRef: &rufiov2.SimpleReference{
-				Name:      hw.Name,
-				Namespace: hw.Namespace,
-			},
-			Operations: operations,
-		},
-	}
+	return bmcjob.New(name, scope.tinkerbellNamespace(), types.NamespacedName{Name: hw.Name, Namespace: hw.Namespace}, operations...)
 }
 
 // powerAction returns the bmc operation that runs action.
 func powerAction(action rufiov2.PowerAction) rufiov2.Operations {
-	return rufiov2.Operations{PowerAction: &action}
+	return bmcjob.Power(action)
 }
 
 // createPowerOffJob creates a BMCJob object with the required tasks for hardware power off.

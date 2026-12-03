@@ -21,6 +21,7 @@ import (
 
 	infrastructurev1 "github.com/tinkerbell/cluster-api-provider-tinkerbell/api/v1beta2"
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/metrics"
+	"github.com/tinkerbell/cluster-api-provider-tinkerbell/pkg/bmcjob"
 )
 
 const (
@@ -197,21 +198,10 @@ func hardwareLookupID(hw *tinkv2.Hardware) string {
 	return cmp.Or(lookupID, hw.Spec.AgentID)
 }
 
-// hasBMC reports whether Rufio can reach hw's BMC from a Job that references hw: hw has its own
-// spec.bmc.connection, or it was created through v1alpha1 with a bmcRef naming a deprecated bmc
-// Machine, which Rufio still resolves through the Hardware.
+// hasBMC reports whether Rufio can reach hw's BMC from a Job that references hw (see
+// bmcjob.HasBMC).
 func hasBMC(hw *tinkv2.Hardware) bool {
-	if hw == nil {
-		return false
-	}
-
-	if hw.Spec.BMC != nil && hw.Spec.BMC.Connection != nil {
-		return true
-	}
-
-	ref := conversion.HardwareBMCRef(hw)
-
-	return ref != nil && ref.Name != ""
+	return bmcjob.HasBMC(hw)
 }
 
 // hardwareUserData returns hw's spec.instance.userdata, or nil when it is not set.

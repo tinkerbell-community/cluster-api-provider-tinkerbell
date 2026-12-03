@@ -52,6 +52,7 @@ import (
 	captctrl "github.com/tinkerbell/cluster-api-provider-tinkerbell/controller"
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/cluster"
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/machine"
+	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/remediation"
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/pkg/build"
 	tinkcluster "github.com/tinkerbell/cluster-api-provider-tinkerbell/pkg/cluster"
 	captconversion "github.com/tinkerbell/cluster-api-provider-tinkerbell/pkg/conversion"
@@ -214,6 +215,15 @@ func (c *config) setupReconcilers(ctx context.Context, log logr.Logger, rs *runt
 		ClusterCache:            clusterCache,
 	}).SetupWithManager(ctx, mgr, controller.Options{MaxConcurrentReconciles: c.TinkerbellMachineConcurrency}, rs); err != nil {
 		return fmt.Errorf("unable to setup TinkerbellMachine controller:%w", err)
+	}
+
+	if err := (&remediation.Reconciler{
+		Client:           mgr.GetClient(),
+		TinkerbellClient: result.Client,
+		ClusterCache:     clusterCache,
+		WatchFilterValue: c.WatchFilterValue,
+	}).SetupWithManager(ctx, mgr, controller.Options{MaxConcurrentReconciles: c.TinkerbellMachineConcurrency}, rs); err != nil {
+		return fmt.Errorf("unable to setup TinkerbellRemediation controller: %w", err)
 	}
 
 	return nil

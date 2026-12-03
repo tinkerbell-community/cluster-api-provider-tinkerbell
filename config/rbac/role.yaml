@@ -34,16 +34,28 @@ rules:
   - clusters
   - clusters/status
   - machines
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - cluster.x-k8s.io
+  resources:
   - machines/status
   verbs:
   - get
   - list
+  - patch
+  - update
   - watch
 - apiGroups:
   - infrastructure.cluster.x-k8s.io
   resources:
   - tinkerbellclusters
   - tinkerbellmachines
+  - tinkerbellremediations
+  - tinkerbellremediations/finalizers
+  - tinkerbellremediations/status
   verbs:
   - create
   - delete
@@ -61,6 +73,14 @@ rules:
   - get
   - patch
   - update
+- apiGroups:
+  - infrastructure.cluster.x-k8s.io
+  resources:
+  - tinkerbellremediationtemplates
+  verbs:
+  - get
+  - list
+  - watch
 - apiGroups:
   - ipam.cluster.x-k8s.io
   resources:
