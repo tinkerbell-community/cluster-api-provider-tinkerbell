@@ -38,3 +38,57 @@ const (
 	// Hardware; the condition message says why.
 	IPAddressClaimInvalidReason = "IPAddressClaimInvalid"
 )
+
+// TinkerbellMachine conditions reporting hardware selection, provisioning and deletion.
+const (
+	// HardwareSelectedCondition reports whether a Hardware has been claimed for the machine.
+	HardwareSelectedCondition = "HardwareSelected"
+
+	// HardwareSelectedReason means a Hardware is claimed for the machine.
+	HardwareSelectedReason = "HardwareSelected"
+
+	// NoHardwareAvailableReason means no unclaimed Hardware matches the machine's affinity and
+	// failure domain; the condition message says what was looked for.
+	NoHardwareAvailableReason = "NoHardwareAvailable"
+
+	// HardwareClaimConflictReason means another machine claimed the chosen Hardware first; the
+	// next reconcile picks another.
+	HardwareClaimConflictReason = "HardwareClaimConflict"
+
+	// ProvisionedCondition reports whether the machine's Workflow installed it.
+	ProvisionedCondition = "Provisioned"
+
+	// ProvisionedReason means the Workflow succeeded, now or before.
+	ProvisionedReason = "Provisioned"
+
+	// WaitingForWorkflowReason means the Workflow exists but has not started.
+	WaitingForWorkflowReason = "WaitingForWorkflow"
+
+	// WorkflowRunningReason means the Workflow is running; the message names the task and action.
+	WorkflowRunningReason = "WorkflowRunning"
+
+	// WorkflowNotRenderedReason means Tinkerbell cannot render the Workflow; the message says why.
+	WorkflowNotRenderedReason = "WorkflowNotRendered"
+
+	// WorkflowFailedReason means the Workflow failed; the message names the failed action.
+	WorkflowFailedReason = "WorkflowFailed"
+
+	// WorkflowTimedOutReason means the Workflow ran out of time.
+	WorkflowTimedOutReason = "WorkflowTimedOut"
+
+	// ProvisioningRetryLimitReachedReason means every provisioning attempt failed and CAPT stopped
+	// recreating the Workflow, which is kept for inspection.
+	ProvisioningRetryLimitReachedReason = "ProvisioningRetryLimitReached"
+
+	// DeletingCondition reports the progress of deleting the machine.
+	DeletingCondition = "Deleting"
+
+	// DeprovisioningHardwareReason means the deprovision Workflow is running on the Hardware.
+	DeprovisioningHardwareReason = "DeprovisioningHardware"
+
+	// PoweringOffHardwareReason means the Hardware is being powered off through its BMC.
+	PoweringOffHardwareReason = "PoweringOffHardware"
+
+	// ReleasingHardwareReason means the Hardware and the machine's IP address are being released.
+	ReleasingHardwareReason = "ReleasingHardware"
+)

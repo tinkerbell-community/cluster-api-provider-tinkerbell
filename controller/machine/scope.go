@@ -25,6 +25,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	clientrecord "k8s.io/client-go/tools/record"
@@ -204,6 +205,8 @@ func (scope *machineReconcileScope) ensureWorkflow(hw *tinkv2.Hardware) (*tinkv2
 
 func (scope *machineReconcileScope) Reconcile() error {
 	defer func() {
+		scope.setReadySummary()
+
 		// make sure we do not create orphaned objects.
 		if err := scope.addFinalizer(); err != nil {
 			scope.log.Error(err, "error adding finalizer")
@@ -211,6 +214,8 @@ func (scope *machineReconcileScope) Reconcile() error {
 	}()
 
 	hw, err := scope.ensureHardware()
+	scope.reportHardwareSelection(err)
+
 	if err != nil {
 		return fmt.Errorf("failed to ensure hardware: %w", err)
 	}
@@ -232,6 +237,7 @@ func (scope *machineReconcileScope) reconcile(hw *tinkv2.Hardware) error { //nol
 	// If the workflow has completed the TinkerbellMachine is ready.
 	if v, found := hw.GetAnnotations()[HardwareProvisionedAnnotation]; found && v == "true" {
 		scope.log.Info("Marking TinkerbellMachine as Ready")
+		scope.setProvisioned()
 		scope.tinkerbellMachine.Status.Ready = true
 		scope.tinkerbellMachine.Status.Initialization = &infrastructurev1.TinkerbellMachineInitializationStatus{
 			Provisioned: new(true),
@@ -251,6 +257,9 @@ func (scope *machineReconcileScope) reconcile(hw *tinkv2.Hardware) error { //nol
 	wf, err := scope.ensureWorkflow(hw)
 	if err != nil {
 		if errors.Is(err, &errRequeueRequested{}) {
+			scope.setCondition(infrastructurev1.ProvisionedCondition, metav1.ConditionFalse,
+				infrastructurev1.WaitingForWorkflowReason, "the Workflow was created")
+
 			return nil
 		}
 
@@ -260,9 +269,13 @@ func (scope *machineReconcileScope) reconcile(hw *tinkv2.Hardware) error { //nol
 	// Tinkerbell leaves a Workflow it cannot render unstarted; say why rather than wait silently.
 	if msg := notRenderedMessage(wf); msg != "" {
 		scope.warnf(workflowNotRenderedReason, "Workflow %s/%s does not render: %s", wf.Namespace, wf.Name, msg)
+		scope.setCondition(infrastructurev1.ProvisionedCondition, metav1.ConditionFalse,
+			infrastructurev1.WorkflowNotRenderedReason, msg)
 
 		return fmt.Errorf("%w: %s", errWorkflowNotRendered, msg)
 	}
+
+	scope.reportWorkflow(wf)
 
 	// The Workflow's state, as v1alpha1 status.state was. Zero means it has not started.
 	switch wf.Status.Metadata.Workflow.State {
@@ -339,6 +352,15 @@ func (scope *machineReconcileScope) MachineScheduledForDeletion() bool {
 func (scope *machineReconcileScope) DeleteMachineWithDependencies() error { //nolint:cyclop
 	scope.log.Info("Removing machine", "hardwareName", scope.tinkerbellMachine.Spec.HardwareName)
 
+	// Report each step while the machine still exists; once its finalizer is gone it may not.
+	defer func() {
+		if controllerutil.ContainsFinalizer(scope.tinkerbellMachine, infrastructurev1.MachineFinalizer) {
+			if err := scope.patch(); err != nil {
+				scope.log.Error(err, "recording deletion progress")
+			}
+		}
+	}()
+
 	// If TargetNamespace was never persisted (e.g. the machine was deleted
 	// before hardware selection completed), fall back to the machine's own
 	// namespace so that cleanup lookups have a valid namespace.
@@ -385,9 +407,13 @@ func (scope *machineReconcileScope) DeleteMachineWithDependencies() error { //no
 		return scope.releaseClaimAndFinalizer()
 	}
 
+	scope.setDeleting(infrastructurev1.PoweringOffHardwareReason, "")
+
 	if err := scope.ensureBMCJobCompletionForDelete(hw); err != nil {
 		return fmt.Errorf("error ensuring BMC job completion for delete: %w", err)
 	}
+
+	scope.setDeleting(infrastructurev1.ReleasingHardwareReason, "")
 
 	if err := scope.releaseHardware(hw); err != nil {
 		return fmt.Errorf("error releasing Hardware: %w", err)
