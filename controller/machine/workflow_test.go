@@ -682,3 +682,32 @@ func Test_createWorkflow_runs_a_nested_disk_index_natively(t *testing.T) {
 	g.Expect(wf.Spec.Tasks[0].TaskRef.Name).To(Equal(tasks[0].Name))
 	expectV1Alpha1View(g, scope, hw, wf)
 }
+
+// Giving up is reported once, however often the machine is reconciled afterwards.
+func Test_retry_limit_is_reported_once(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	hw := workflowTestHardware(false)
+	wf := &tinkv2.Workflow{
+		ObjectMeta: metav1.ObjectMeta{Name: wfMachine, Namespace: wfNamespace},
+		Status: tinkv2.WorkflowStatus{Metadata: tinkv2.WorkflowMetadata{
+			Workflow: tinkv2.Metadata{State: tinkv2.StateFailed},
+			Action:   tinkv2.Metadata{Name: "image2disk", State: tinkv2.StateFailed},
+		}},
+	}
+	scope := workflowTestScope(g, talosTemplate, hw, wf)
+	scope.tinkerbellMachine.Status.ProvisioningAttempts = DefaultMaxProvisioningAttempts
+
+	stored := &tinkv2.Hardware{}
+	g.Expect(scope.tinkerbellClient.Get(scope.ctx, client.ObjectKeyFromObject(hw), stored)).To(Succeed())
+
+	recorder, ok := scope.recorder.(*record.FakeRecorder)
+	g.Expect(ok).To(BeTrue())
+
+	g.Expect(scope.reconcile(stored)).To(Succeed())
+	g.Expect(recorder.Events).To(Receive(ContainSubstring("giving up")))
+
+	g.Expect(scope.reconcile(stored)).To(Succeed())
+	g.Expect(recorder.Events).NotTo(Receive(), "the second reconcile reports nothing new")
+}

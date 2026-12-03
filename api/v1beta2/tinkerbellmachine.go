@@ -225,7 +225,8 @@ type TinkerbellMachineStatus struct {
 	TargetNamespace string `json:"targetNamespace,omitempty"`
 
 	// FailureDomain is the failure domain of the selected Hardware: the value of its
-	// infrastructure.cluster.x-k8s.io/failure-domain label. Cluster API reports it on the Machine.
+	// infrastructure.cluster.x-k8s.io/failure-domain label. It is CAPT's own report: Cluster API
+	// v1.12 does not copy it to the Machine, whose spec.failureDomain is the domain it was placed in.
 	// +optional
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=256

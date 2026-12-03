@@ -52,8 +52,10 @@ const (
 type deprovisionCase struct {
 	withoutBMC     bool
 	notProvisioned bool
-	withWorkflow   bool         // a deprovision Workflow already exists
-	workflowState  tinkv2.State // in this state
+	withWorkflow   bool          // a deprovision Workflow already exists
+	workflowState  tinkv2.State  // in this state
+	startedAgo     time.Duration // and was started this long ago, when set
+	foreignWF      bool          // the Workflow with the deprovision name belongs to another machine
 }
 
 func deprovisionScope(t *testing.T, tc deprovisionCase) *machineReconcileScope {
@@ -93,8 +95,15 @@ func deprovisionScope(t *testing.T, tc deprovisionCase) *machineReconcileScope {
 
 	objects := []client.Object{tm, hw}
 
+	if tc.startedAgo > 0 {
+		tm.Annotations = map[string]string{DeprovisionStartedAnnotation: time.Now().Add(-tc.startedAgo).UTC().Format(time.RFC3339)}
+	}
+
 	if tc.withWorkflow {
 		labels := map[string]string{LabelMachineName: dpMachine, LabelMachineNamespace: dpNamespace}
+		if tc.foreignWF {
+			labels = map[string]string{LabelMachineName: dpMachine + "-deprovision", LabelMachineNamespace: dpNamespace}
+		}
 		objects = append(objects,
 			&tinkv2.Workflow{
 				ObjectMeta: metav1.ObjectMeta{Name: dpMachine + "-deprovision", Namespace: dpNamespace, Labels: labels},
@@ -159,6 +168,8 @@ func TestDeprovisionRunsTasksBeforePowerOff(t *testing.T) {
 	g.Expect(hw.Labels).To(HaveKey(HardwareOwnerNameLabel), "the Hardware is held until the deprovision is done")
 
 	g.Expect(dpGet(g, scope, dpMachine+"-poweroff", &rufiov2.Job{})).To(BeFalse(), "not powered off yet")
+	g.Expect(scope.tinkerbellMachine.Annotations).To(HaveKey(DeprovisionStartedAnnotation), "the start is recorded for CAPT's own timeout")
+	g.Expect(scope.requeueAfter).To(BeNumerically(">", 0), "deletion polls the deprovision Workflow")
 
 	deleting := conditions.Get(scope.tinkerbellMachine, infrastructurev1.DeletingCondition)
 	g.Expect(deleting).NotTo(BeNil())
@@ -239,4 +250,48 @@ func TestDeprovisionSkippedWhenNeverProvisioned(t *testing.T) {
 
 	g.Expect(dpGet(g, scope, dpMachine+"-deprovision", &tinkv2.Workflow{})).To(BeFalse())
 	g.Expect(dpGet(g, scope, dpMachine+"-poweroff", &rufiov2.Job{})).To(BeTrue())
+}
+
+func TestDeprovisionTimesOutByCAPTsClock(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	// Tinkerbell starts a Workflow's own timeout only once an action runs; a machine that never
+	// boots into the installer would otherwise hold deletion forever.
+	scope := deprovisionScope(t, deprovisionCase{withWorkflow: true, workflowState: tinkv2.StatePending, startedAgo: 1000 * time.Second})
+	g.Expect(scope.DeleteMachineWithDependencies()).To(MatchError(waitingForPowerOff()))
+
+	hw := &tinkv2.Hardware{}
+	g.Expect(dpGet(g, scope, dpHardware, hw)).To(BeTrue())
+	g.Expect(hw.Annotations).To(HaveKeyWithValue(HardwareDeprovisionFailedAnnotation, ContainSubstring("900")))
+	g.Expect(dpGet(g, scope, dpMachine+"-poweroff", &rufiov2.Job{})).To(BeTrue())
+}
+
+func TestDeprovisionRequeuesWhileWaiting(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	scope := deprovisionScope(t, deprovisionCase{withWorkflow: true, workflowState: tinkv2.StatePending, startedAgo: 10 * time.Second})
+	g.Expect(scope.DeleteMachineWithDependencies()).To(Succeed())
+
+	g.Expect(scope.requeueAfter).To(And(BeNumerically(">", 0), BeNumerically("<=", 30*time.Second)))
+
+	hw := &tinkv2.Hardware{}
+	g.Expect(dpGet(g, scope, dpHardware, hw)).To(BeTrue())
+	g.Expect(hw.Annotations).NotTo(HaveKey(HardwareDeprovisionFailedAnnotation))
+}
+
+func TestDeprovisionLeavesAnotherMachinesWorkflowAlone(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	// A machine named <m>-deprovision owns a provisioning Workflow with exactly that name.
+	scope := deprovisionScope(t, deprovisionCase{withWorkflow: true, workflowState: tinkv2.StateSuccess, foreignWF: true})
+	g.Expect(scope.DeleteMachineWithDependencies()).To(MatchError(waitingForPowerOff()))
+
+	g.Expect(dpGet(g, scope, dpMachine+"-deprovision", &tinkv2.Workflow{})).To(BeTrue(), "another machine's Workflow is not deleted")
+
+	hw := &tinkv2.Hardware{}
+	g.Expect(dpGet(g, scope, dpHardware, hw)).To(BeTrue())
+	g.Expect(hw.Annotations).To(HaveKey(HardwareDeprovisionFailedAnnotation), "its success says nothing about this Hardware")
 }

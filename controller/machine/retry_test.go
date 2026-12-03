@@ -84,6 +84,9 @@ func failedProvisioning(t *testing.T, attempts int32, state tinkv2.State, provis
 	}
 	wf.Status.Metadata.Workflow.State = state
 	wf.Status.Metadata.Action = tinkv2.Metadata{Name: "image2disk", State: state, Message: "image not found"}
+	wf.Status.RenderedTasks = []tinkv2.TaskWithMetadata{{Name: "install", Actions: []tinkv2.ActionWithMetadata{
+		{Action: tinkv2.Action{Name: "image2disk"}, Metadata: tinkv2.Metadata{State: state, Message: "image not found"}},
+	}}}
 
 	task := &tinkv2.Task{ObjectMeta: metav1.ObjectMeta{
 		Name:      tinkerbellMachineName + "-install",
@@ -201,4 +204,32 @@ func TestProvisionedMachineIsNeverRetried(t *testing.T) {
 	g.Expect(reconcileWithAttempts(cl, 3)).To(Succeed())
 	g.Expect(workflowExists(g, cl)).To(BeTrue(), "nothing is removed from a provisioned machine")
 	g.Expect(getTinkerbellMachine(g, cl).Status.ProvisioningAttempts).To(BeEquivalentTo(1))
+}
+
+func TestWorkflowThatFailedAfterItsActionsIsNotRetried(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	// Tinkerbell fails a Workflow whose post step failed although every action succeeded: the OS
+	// is installed and the machine may have joined. Re-imaging it would be wrong.
+	cl := failedProvisioning(t, 1, tinkv2.StateFailed, false)
+
+	wf := &tinkv2.Workflow{}
+	key := types.NamespacedName{Name: tinkerbellMachineName, Namespace: clusterNamespace}
+	g.Expect(cl.Get(context.Background(), key, wf)).To(Succeed())
+	wf.Status.Metadata.Action = tinkv2.Metadata{Name: "kexec", State: tinkv2.StateSuccess}
+	wf.Status.RenderedTasks = []tinkv2.TaskWithMetadata{{Name: "install", Actions: []tinkv2.ActionWithMetadata{
+		{Action: tinkv2.Action{Name: "image2disk"}, Metadata: tinkv2.Metadata{State: tinkv2.StateSuccess}},
+		{Action: tinkv2.Action{Name: "kexec"}, Metadata: tinkv2.Metadata{State: tinkv2.StateSuccess}},
+	}}}
+	g.Expect(cl.Update(context.Background(), wf)).To(Succeed())
+
+	g.Expect(reconcileWithAttempts(cl, 3)).To(Succeed())
+	g.Expect(workflowExists(g, cl)).To(BeTrue(), "the Workflow is kept and not recreated")
+	g.Expect(getTinkerbellMachine(g, cl).Status.ProvisioningAttempts).To(BeEquivalentTo(1))
+
+	provisioned := conditions.Get(getTinkerbellMachine(g, cl), infrastructurev1.ProvisionedCondition)
+	g.Expect(provisioned).NotTo(BeNil())
+	g.Expect(provisioned.Reason).To(Equal(infrastructurev1.WorkflowFailedReason))
+	g.Expect(provisioned.Message).To(ContainSubstring("after its actions succeeded"))
 }

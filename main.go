@@ -139,11 +139,7 @@ func main() {
 		EventBroadcaster:        broadcaster,
 	}
 
-	if cfg.WatchNamespace != "" {
-		opts.Cache = cache.Options{
-			DefaultNamespaces: map[string]cache.Config{cfg.WatchNamespace: {}},
-		}
-	}
+	opts.Cache = cfg.cacheOptions()
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), opts)
 	if err != nil {
@@ -181,6 +177,18 @@ func main() {
 		log.Error(err, "problem running manager")
 		os.Exit(1)
 	}
+}
+
+// cacheOptions are the manager's cache options: --sync-period bounds how long a resource waits
+// for its next reconcile without an event, and --watch-namespace limits what is watched.
+func (c *config) cacheOptions() cache.Options {
+	opts := cache.Options{SyncPeriod: &c.SyncPeriod}
+
+	if c.WatchNamespace != "" {
+		opts.DefaultNamespaces = map[string]cache.Config{c.WatchNamespace: {}}
+	}
+
+	return opts
 }
 
 func (c *config) setupReconcilers(ctx context.Context, log logr.Logger, rs *runtime.Scheme, mgr ctrl.Manager) error {

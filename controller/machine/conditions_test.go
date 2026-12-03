@@ -19,10 +19,12 @@ package machine_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	. "github.com/onsi/gomega" //nolint:revive // one day we will remove gomega
 	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
+	rufiov2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell/bmc"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -32,6 +34,7 @@ import (
 
 	infrastructurev1 "github.com/tinkerbell/cluster-api-provider-tinkerbell/api/v1beta2"
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/machine"
+	"github.com/tinkerbell/cluster-api-provider-tinkerbell/pkg/workflowref"
 )
 
 // machineWithWorkflowState reconciles a machine whose Hardware is available and whose Workflow is
@@ -183,4 +186,41 @@ func TestMachineReportsHardwareFailureDomain(t *testing.T) {
 
 	// The Machine asked for no failure domain; the Hardware's is reported anyway.
 	g.Expect(getTinkerbellMachine(g, cl).Status.FailureDomain).To(Equal("rack-a"))
+}
+
+func TestDeprovisionWorkflowCarriesMachineVariables(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	hardwareUUID := uuid.New().String()
+	tm := validTinkerbellMachine(tinkerbellMachineName, clusterNamespace, machineName, hardwareUUID)
+	tm.Spec.HardwareName = hardwareName
+	tm.Spec.Deprovision = &infrastructurev1.Deprovision{Tasks: []infrastructurev1.MachineTask{{
+		Name:       "wipe",
+		TaskInline: &tinkv2.TaskSpec{Actions: []tinkv2.Action{{Name: "wipe", Image: "alpine"}}},
+	}}}
+	tm.Finalizers = []string{infrastructurev1.MachineFinalizer}
+	tm.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+
+	hw := validHardware(hardwareName, hardwareUUID, hardwareIP)
+	hw.Annotations = map[string]string{machine.HardwareProvisionedAnnotation: "true"}
+	hw.Labels = map[string]string{machine.HardwareOwnerNameLabel: tinkerbellMachineName, machine.HardwareOwnerNamespaceLabel: clusterNamespace}
+	hw.Spec.BMC = &tinkv2.BMC{Connection: &rufiov2.Connection{Host: "10.0.0.1"}}
+
+	cl := kubernetesClientWithObjects(t, []runtime.Object{
+		tm,
+		validCluster(clusterName, clusterNamespace),
+		validTinkerbellCluster(clusterName, clusterNamespace),
+		hw,
+		validMachine(machineName, clusterNamespace, clusterName),
+		validSecret(machineName, clusterNamespace),
+	})
+
+	_, err := reconcileMachineWithClient(cl, tinkerbellMachineName, clusterNamespace)
+	g.Expect(err).NotTo(HaveOccurred())
+
+	wf := &tinkv2.Workflow{}
+	g.Expect(cl.Get(context.Background(), types.NamespacedName{Name: tinkerbellMachineName + "-deprovision", Namespace: clusterNamespace}, wf)).To(Succeed())
+	g.Expect(wf.Spec.Globals).NotTo(BeNil())
+	g.Expect(wf.Spec.Globals.TemplateMap).To(HaveKeyWithValue(workflowref.MachineName, machineName))
 }

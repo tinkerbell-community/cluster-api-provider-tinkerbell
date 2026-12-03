@@ -22,7 +22,6 @@ import (
 	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"sigs.k8s.io/cluster-api/util/conditions"
 
 	infrastructurev1 "github.com/tinkerbell/cluster-api-provider-tinkerbell/api/v1beta2"
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/metrics"
@@ -48,7 +47,16 @@ func (scope *machineReconcileScope) provisioningAttemptLimit() int32 {
 // Once they are used up, the last Workflow is kept for inspection and the machine is left for a
 // MachineHealthCheck or an operator. Neither case is a reconcile error: the condition says what
 // happened.
-func (scope *machineReconcileScope) retryProvisioning(wf *tinkv2.Workflow) error {
+//
+// A Workflow whose actions all succeeded and that failed afterwards, in a post step such as
+// ejecting an ISO, is not retried: the machine is installed and may already have joined.
+// previousReason is the Provisioned condition's reason before this reconcile, so that what is
+// reported once is not reported again.
+func (scope *machineReconcileScope) retryProvisioning(wf *tinkv2.Workflow, previousReason string) error {
+	if actionsSucceeded(wf) {
+		return scope.haltAfterActionsSucceeded(wf, previousReason)
+	}
+
 	limit := scope.provisioningAttemptLimit()
 	// A machine created by an earlier CAPT has no count; its Workflow is its first attempt.
 	attempts := max(scope.tinkerbellMachine.Status.ProvisioningAttempts, 1)
@@ -61,14 +69,12 @@ func (scope *machineReconcileScope) retryProvisioning(wf *tinkv2.Workflow) error
 	detail := workflowStatusMessage(wf)
 
 	if attempts >= limit {
-		previous := conditions.Get(scope.tinkerbellMachine, infrastructurev1.ProvisionedCondition)
-
 		scope.setCondition(infrastructurev1.ProvisionedCondition, metav1.ConditionFalse,
 			infrastructurev1.ProvisioningRetryLimitReachedReason,
 			fmt.Sprintf("all %d provisioning attempts failed; Workflow %s/%s %s and is kept for inspection: %s",
 				limit, wf.Namespace, wf.Name, outcome, detail))
 
-		if previous == nil || previous.Reason != infrastructurev1.ProvisioningRetryLimitReachedReason {
+		if previousReason != infrastructurev1.ProvisioningRetryLimitReachedReason {
 			metrics.Workflows.WithLabelValues(result).Inc()
 			scope.warnf(infrastructurev1.ProvisioningRetryLimitReachedReason,
 				"Workflow %s/%s %s on the last of %d attempts, giving up: %s", wf.Namespace, wf.Name, outcome, limit, detail)
@@ -93,4 +99,43 @@ func (scope *machineReconcileScope) retryProvisioning(wf *tinkv2.Workflow) error
 	}
 
 	return nil
+}
+
+// haltAfterActionsSucceeded reports a Workflow that failed after every action succeeded, and
+// leaves it for an operator: CAPT neither retries it nor marks the machine provisioned.
+func (scope *machineReconcileScope) haltAfterActionsSucceeded(wf *tinkv2.Workflow, previousReason string) error {
+	scope.setCondition(infrastructurev1.ProvisionedCondition, metav1.ConditionFalse, infrastructurev1.WorkflowFailedReason,
+		fmt.Sprintf("Workflow %s/%s failed after its actions succeeded, in a step after them; it is not retried because the machine "+
+			"may already be installed. Inspect the Workflow, then delete the Machine or mark the Hardware %s=true: %s",
+			wf.Namespace, wf.Name, HardwareProvisionedAnnotation, workflowStatusMessage(wf)))
+
+	if previousReason != infrastructurev1.WorkflowFailedReason {
+		metrics.Workflows.WithLabelValues(metrics.ResultFailed).Inc()
+		scope.warnf(infrastructurev1.WorkflowFailedReason,
+			"Workflow %s/%s failed after its actions succeeded; not retried, the machine may already be installed", wf.Namespace, wf.Name)
+	}
+
+	return nil
+}
+
+// actionsSucceeded reports whether every action of wf succeeded, so that its failure came after
+// them. Without rendered tasks it goes by the current action.
+func actionsSucceeded(wf *tinkv2.Workflow) bool {
+	actions := 0
+
+	for _, task := range wf.Status.RenderedTasks {
+		for _, action := range task.Actions {
+			if action.Metadata.State != tinkv2.StateSuccess {
+				return false
+			}
+
+			actions++
+		}
+	}
+
+	if actions > 0 {
+		return true
+	}
+
+	return wf.Status.Metadata.Action.State == tinkv2.StateSuccess
 }

@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
@@ -45,9 +46,12 @@ import (
 	"sigs.k8s.io/cluster-api/util/predicates"
 	"sigs.k8s.io/cluster-api/util/record"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	infrastructurev1 "github.com/tinkerbell/cluster-api-provider-tinkerbell/api/v1beta2"
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/machine"
@@ -131,15 +135,8 @@ func (r *Reconciler) reconcileNormal(ctx context.Context, rem *infrastructurev1.
 		return ctrl.Result{}, nil
 	}
 
-	cluster, err := util.GetClusterFromMetadata(ctx, r.Client, m.ObjectMeta)
-	if err != nil && !apierrors.IsNotFound(err) {
-		return ctrl.Result{}, fmt.Errorf("getting the Cluster: %w", err)
-	}
-
-	if annotations.IsPaused(cluster, m) || annotations.HasPaused(rem) {
-		ctrl.LoggerFrom(ctx).Info("the Machine or the remediation is paused, not remediating")
-
-		return ctrl.Result{}, nil
+	if hold, err := r.hold(ctx, rem, m); hold || err != nil {
+		return ctrl.Result{}, err
 	}
 
 	controllerutil.AddFinalizer(rem, infrastructurev1.RemediationFinalizer)
@@ -152,6 +149,31 @@ func (r *Reconciler) reconcileNormal(ctx context.Context, rem *infrastructurev1.
 	default:
 		return r.powerCycle(ctx, rem, m)
 	}
+}
+
+// hold reports whether the remediation of m must not act now: the Cluster, the Machine or the
+// remediation is paused, or the Machine is being deleted.
+func (r *Reconciler) hold(ctx context.Context, rem *infrastructurev1.TinkerbellRemediation, m *clusterv1.Machine) (bool, error) {
+	cluster, err := util.GetClusterFromMetadata(ctx, r.Client, m.ObjectMeta)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return true, fmt.Errorf("getting the Cluster: %w", err)
+	}
+
+	if (cluster != nil && annotations.IsPaused(cluster, m)) || annotations.HasPaused(m) || annotations.HasPaused(rem) {
+		ctrl.LoggerFrom(ctx).Info("the Machine or the remediation is paused, not remediating")
+
+		return true, nil
+	}
+
+	// Its owner is deleting it, maybe powering it off and wiping it: a power cycle now would
+	// get in the way.
+	if !m.DeletionTimestamp.IsZero() {
+		rem.Status.Message = "the Machine is being deleted"
+
+		return true, nil
+	}
+
+	return false, nil
 }
 
 // powerCycle powers the machine off, fences its Node, and powers it on again, one reconcile per
@@ -167,7 +189,9 @@ func (r *Reconciler) powerCycle(ctx context.Context, rem *infrastructurev1.Tinke
 	}
 
 	rem.Status.Phase = infrastructurev1.RemediationPhaseRunning
-	offName := fmt.Sprintf("%s-remediation-%d", m.Name, rem.Status.RetryCount)
+	// Named after this remediation too: the MachineHealthCheck names every remediation of a
+	// Machine alike, and the Jobs of an earlier one stay as its record.
+	offName := fmt.Sprintf("%s-remediation-%s-%d", m.Name, uidPrefix(rem), rem.Status.RetryCount)
 	onName := offName + "-on"
 
 	if res, done, err := r.runStep(ctx, rem, m, target, offName, rufiov2.PowerActionHardOff, "powering the machine off"); !done || err != nil {
@@ -454,6 +478,38 @@ func (r *Reconciler) setTaint(ctx context.Context, m *clusterv1.Machine, tainted
 	return true
 }
 
+// uidPrefix is the first block of rem's UID, enough to tell remediations of one Machine apart.
+func uidPrefix(rem *infrastructurev1.TinkerbellRemediation) string {
+	prefix, _, _ := strings.Cut(string(rem.UID), "-")
+
+	return cmp.Or(prefix, "0")
+}
+
+// MachineToRemediation maps a Machine to the remediation the MachineHealthCheck names after it,
+// so that a Machine's deletion or unpausing reaches its remediation at once.
+func MachineToRemediation(_ context.Context, o client.Object) []reconcile.Request {
+	return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: o.GetNamespace(), Name: o.GetName()}}}
+}
+
+// clusterToRemediations maps a Cluster to the remediations of its Machines, so that they resume
+// when the Cluster is unpaused.
+func (r *Reconciler) clusterToRemediations(ctx context.Context, o client.Object) []reconcile.Request {
+	list := &infrastructurev1.TinkerbellRemediationList{}
+	if err := r.Client.List(ctx, list, client.InNamespace(o.GetNamespace()),
+		client.MatchingLabels{clusterv1.ClusterNameLabel: o.GetName()}); err != nil {
+		ctrl.LoggerFrom(ctx).Error(err, "listing the remediations of a Cluster")
+
+		return nil
+	}
+
+	requests := make([]reconcile.Request, 0, len(list.Items))
+	for i := range list.Items {
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&list.Items[i])})
+	}
+
+	return requests
+}
+
 func (r *Reconciler) now() time.Time {
 	if r.Now != nil {
 		return r.Now()
@@ -487,6 +543,9 @@ func (r *Reconciler) SetupWithManager(ctx context.Context, mgr ctrl.Manager, opt
 		WithOptions(options).
 		WithEventFilter(predicates.ResourceHasFilterLabel(scheme, log, r.WatchFilterValue)).
 		For(&infrastructurev1.TinkerbellRemediation{}).
+		Watches(&clusterv1.Machine{}, handler.EnqueueRequestsFromMapFunc(MachineToRemediation)).
+		Watches(&clusterv1.Cluster{}, handler.EnqueueRequestsFromMapFunc(r.clusterToRemediations),
+			builder.WithPredicates(predicates.ClusterPausedTransitions(scheme, log))).
 		Complete(r); err != nil {
 		return fmt.Errorf("setting up the TinkerbellRemediation controller: %w", err)
 	}

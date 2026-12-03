@@ -20,6 +20,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	. "github.com/onsi/gomega" //nolint:revive // one day we will remove gomega
 	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
@@ -158,4 +159,47 @@ func TestReconcileNodeLabelsThroughTheClusterCache(t *testing.T) {
 		noNode.machine.Status.NodeRef = clusterv1.MachineNodeReference{}
 		noNode.reconcileNodeLabels(hw) // must not panic or fail
 	})
+}
+
+func TestSyncNodeLabelsLeavesLabelsItDidNotSetAlone(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	// The zone was set on the Node by someone else, such as the node's own configuration.
+	var writes atomic.Int32
+	c := nodeClient(g, &corev1.Node{ObjectMeta: metav1.ObjectMeta{
+		Name:   syncNode,
+		Labels: map[string]string{"topology.kubernetes.io/zone": "z1"},
+	}}, &writes)
+
+	prefixes := []string{"topology.kubernetes.io/"}
+
+	g.Expect(syncNodeLabels(context.Background(), c, syncNode, map[string]string{"topology.kubernetes.io/zone": "z2"}, prefixes)).To(Succeed())
+	g.Expect(getNode(g, c).Labels).To(HaveKeyWithValue("topology.kubernetes.io/zone", "z1"), "a label CAPT did not set is not overwritten")
+	g.Expect(getNode(g, c).Annotations).NotTo(HaveKey(SyncedLabelsAnnotation))
+
+	g.Expect(syncNodeLabels(context.Background(), c, syncNode, map[string]string{}, prefixes)).To(Succeed())
+	g.Expect(getNode(g, c).Labels).To(HaveKeyWithValue("topology.kubernetes.io/zone", "z1"), "nor removed")
+}
+
+func TestReconcileNodeLabelsRequeuesWhenTheClusterIsUnreachable(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	scope := &machineReconcileScope{
+		ctx:               context.Background(),
+		tinkerbellMachine: &infrastructurev1.TinkerbellMachine{ObjectMeta: metav1.ObjectMeta{Name: "tm", Namespace: "ns"}},
+		machine: &clusterv1.Machine{
+			ObjectMeta: metav1.ObjectMeta{Name: "m", Namespace: "ns"},
+			Spec:       clusterv1.MachineSpec{ClusterName: "c"},
+			Status:     clusterv1.MachineStatus{NodeRef: clusterv1.MachineNodeReference{Name: syncNode}},
+		},
+		tinkerbellCluster: &infrastructurev1.TinkerbellCluster{Spec: infrastructurev1.TinkerbellClusterSpec{
+			NodeLabelSync: &infrastructurev1.NodeLabelSync{Prefixes: []string{"example.com/"}},
+		}},
+		clusterCache: clustercache.NewFakeEmptyClusterCache(),
+	}
+
+	scope.reconcileNodeLabels(&tinkv2.Hardware{})
+	g.Expect(scope.requeueAfter).To(Equal(time.Minute))
 }

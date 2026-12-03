@@ -23,6 +23,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	corev1 "k8s.io/api/core/v1"
@@ -52,6 +53,8 @@ func (scope *machineReconcileScope) reconcileNodeLabels(hw *tinkv2.Hardware) {
 		if !errors.Is(err, clustercache.ErrClusterNotConnected) {
 			scope.log.Error(err, "getting a client for the workload cluster to sync Node labels")
 		}
+
+		scope.requeue(time.Minute)
 
 		return
 	}
@@ -102,21 +105,38 @@ func copiedLabels(hwLabels map[string]string, prefixes []string) map[string]stri
 	return desired
 }
 
-// syncedNodeMetadata returns node's labels and annotations with desired copied in: the labels CAPT
-// copied before and desired no longer has are removed, and the record of copied keys is updated.
+// syncedNodeMetadata returns node's labels and annotations with desired copied in. A label the
+// Node already has that CAPT did not copy is left as it is: CAPT neither overwrites nor records
+// it, so it never removes it either. The labels CAPT copied before and desired no longer has are
+// removed, and the record of copied keys is updated.
 func syncedNodeMetadata(node *corev1.Node, desired map[string]string) (labels, annotations map[string]string) {
 	labels = maps.Clone(node.Labels)
 	if labels == nil {
 		labels = map[string]string{}
 	}
 
+	recorded := map[string]bool{}
 	for _, key := range syncedLabels(node) {
-		if _, keep := desired[key]; !keep {
+		recorded[key] = true
+	}
+
+	applied := map[string]string{}
+
+	for key, value := range desired {
+		if _, someoneElses := labels[key]; recorded[key] || !someoneElses {
+			applied[key] = value
+		}
+	}
+
+	for key := range recorded {
+		if _, keep := applied[key]; !keep {
 			delete(labels, key)
 		}
 	}
 
-	maps.Copy(labels, desired)
+	maps.Copy(labels, applied)
+
+	desired = applied
 
 	annotations = maps.Clone(node.Annotations)
 	if annotations == nil {

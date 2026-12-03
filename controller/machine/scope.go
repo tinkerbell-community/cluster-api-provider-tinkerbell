@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -32,6 +33,7 @@ import (
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/controllers/clustercache"
 	"sigs.k8s.io/cluster-api/util"
+	"sigs.k8s.io/cluster-api/util/conditions"
 	"sigs.k8s.io/cluster-api/util/patch"
 	"sigs.k8s.io/cluster-api/util/record"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -103,9 +105,20 @@ type machineReconcileScope struct {
 	// clusterCache gives access to the workload cluster; nil disables what needs it.
 	clusterCache clustercache.ClusterCache
 
+	// requeueAfter, when set, is when the machine is reconciled again without an event: while
+	// deletion waits on a deprovision Workflow, or a workload cluster cannot be reached.
+	requeueAfter time.Duration
+
 	// recorder, when set, receives the events recorded on the TinkerbellMachine; otherwise they
 	// go to Cluster API's global recorder, which the manager initializes.
 	recorder clientrecord.EventRecorder
+}
+
+// requeue asks for the machine to be reconciled again within d.
+func (scope *machineReconcileScope) requeue(d time.Duration) {
+	if d > 0 && (scope.requeueAfter == 0 || d < scope.requeueAfter) {
+		scope.requeueAfter = d
+	}
 }
 
 func (scope *machineReconcileScope) addFinalizer() error {
@@ -287,12 +300,15 @@ func (scope *machineReconcileScope) reconcile(hw *tinkv2.Hardware) error { //nol
 		return fmt.Errorf("%w: %s", errWorkflowNotRendered, msg)
 	}
 
+	// What was reported before this reconcile: reportWorkflow overwrites it.
+	previousReason := conditions.GetReason(scope.tinkerbellMachine, infrastructurev1.ProvisionedCondition)
+
 	scope.reportWorkflow(wf)
 
 	// The Workflow's state, as v1alpha1 status.state was. Zero means it has not started.
 	switch wf.Status.Metadata.Workflow.State {
 	case tinkv2.StateFailed, tinkv2.StateTimeout:
-		return scope.retryProvisioning(wf)
+		return scope.retryProvisioning(wf, previousReason)
 	case tinkv2.StatePreparing, tinkv2.StatePending, tinkv2.StateRunning, tinkv2.StatePost:
 		return nil
 	case tinkv2.StateSuccess:
@@ -364,14 +380,11 @@ func (scope *machineReconcileScope) MachineScheduledForDeletion() bool {
 func (scope *machineReconcileScope) DeleteMachineWithDependencies() error { //nolint:cyclop
 	scope.log.Info("Removing machine", "hardwareName", scope.tinkerbellMachine.Spec.HardwareName)
 
-	// Report each step while the machine still exists; once its finalizer is gone it may not.
-	defer func() {
-		if controllerutil.ContainsFinalizer(scope.tinkerbellMachine, infrastructurev1.MachineFinalizer) {
-			if err := scope.patch(); err != nil {
-				scope.log.Error(err, "recording deletion progress")
-			}
-		}
-	}()
+	if err := scope.ensureDeletionWatch(); err != nil {
+		return err
+	}
+
+	defer scope.recordDeletionProgress()
 
 	// If TargetNamespace was never persisted (e.g. the machine was deleted
 	// before hardware selection completed), fall back to the machine's own
@@ -447,6 +460,32 @@ func (scope *machineReconcileScope) DeleteMachineWithDependencies() error { //no
 
 	if err := scope.releaseClaimAndFinalizer(); err != nil {
 		return fmt.Errorf("error removing finalizer: %w", err)
+	}
+
+	return nil
+}
+
+// recordDeletionProgress writes the conditions and annotations of each deletion step while the
+// machine still exists; once its finalizer is gone it may not.
+func (scope *machineReconcileScope) recordDeletionProgress() {
+	if !controllerutil.ContainsFinalizer(scope.tinkerbellMachine, infrastructurev1.MachineFinalizer) {
+		return
+	}
+
+	if err := scope.patch(); err != nil {
+		scope.log.Error(err, "recording deletion progress")
+	}
+}
+
+// ensureDeletionWatch makes sure, in external mode, that events of the Workflows and Jobs in the
+// Hardware's namespace reach this controller while deletion waits on them, after a restart too.
+func (scope *machineReconcileScope) ensureDeletionWatch() error {
+	if scope.watchManager == nil {
+		return nil
+	}
+
+	if err := scope.watchManager.EnsureWatch(scope.ctx, scope.tinkerbellMachine.Status.TargetNamespace); err != nil {
+		return fmt.Errorf("ensuring namespace watch for %q: %w", scope.tinkerbellMachine.Status.TargetNamespace, err)
 	}
 
 	return nil

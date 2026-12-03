@@ -183,8 +183,13 @@ func (r *TinkerbellMachineReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		return ctrl.Result{}, nil
 	}
 
+	// The deprovision Workflow renders the machine variables, which need the Machine.
+	scope.machine = machine
+
 	if scope.MachineScheduledForDeletion() {
-		return ctrl.Result{}, scope.DeleteMachineWithDependencies()
+		err := scope.DeleteMachineWithDependencies()
+
+		return ctrl.Result{RequeueAfter: scope.requeueAfter}, err
 	}
 
 	// We need a bootstrap cloud config secret to bootstrap the node so we can't proceed without it.
@@ -230,7 +235,7 @@ func (r *TinkerbellMachineReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		return ctrl.Result{}, err
 	}
 
-	return ctrl.Result{}, nil
+	return ctrl.Result{RequeueAfter: scope.requeueAfter}, nil
 }
 
 // SetupWithManager configures reconciler with a given manager.

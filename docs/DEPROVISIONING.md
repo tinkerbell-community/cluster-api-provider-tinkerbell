@@ -35,7 +35,9 @@ spec:
 
 - The Tasks run as a Workflow named `<machine>-deprovision`, with the same boot options as provisioning
   Tasks, so the machine boots the installer environment again. The Hardware's user data is removed first.
-- Deletion waits for the Workflow, bounded by `timeoutSeconds` (default 1800).
+- Deletion waits for the Workflow, for at most `timeoutSeconds` (default 1800) from when CAPT created it,
+  measured by CAPT itself: Tinkerbell's own Workflow timeout only starts once an action runs, which never
+  happens on a machine that does not boot into the installer.
 - If the deprovision fails or times out, deletion goes on anyway, and the Hardware is annotated
   `hardware.tinkerbell.org/capt-deprovision-failed` so that no machine selects it until an operator has
   checked it and removed the annotation (see [machine lifecycle](MACHINE-LIFECYCLE.md)).

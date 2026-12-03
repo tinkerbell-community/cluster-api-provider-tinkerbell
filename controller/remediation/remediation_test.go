@@ -18,6 +18,7 @@ package remediation_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -63,13 +64,23 @@ type fixture struct {
 }
 
 type options struct {
-	withoutBMC  bool
-	paused      bool
-	unreachable bool
-	retryLimit  int32
-	status      infrastructurev1.TinkerbellRemediationStatus
-	deleting    bool
-	nodeTainted bool
+	withoutBMC      bool
+	paused          bool
+	unreachable     bool
+	retryLimit      int32
+	status          infrastructurev1.TinkerbellRemediationStatus
+	deleting        bool
+	nodeTainted     bool
+	machineDeleting bool
+	withoutCluster  bool
+}
+
+// remUID is the UID of the fixture's TinkerbellRemediation; its Jobs are named after it.
+const remUID = "11111111-2222-3333-4444-555555555555"
+
+// jobName is the name of a power-cycle step's Job.
+func jobName(retry int, suffix string) string {
+	return fmt.Sprintf("%s-remediation-11111111-%d%s", machineName, retry, suffix)
 }
 
 func scheme(g Gomega) *runtime.Scheme {
@@ -125,7 +136,7 @@ func newFixture(t *testing.T, o options) *fixture {
 
 	rem := &infrastructurev1.TinkerbellRemediation{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: machineName, Namespace: ns,
+			Name: machineName, Namespace: ns, UID: remUID,
 			OwnerReferences: []metav1.OwnerReference{{
 				APIVersion: clusterv1.GroupVersion.String(), Kind: "Machine", Name: machineName, UID: "machine-uid",
 			}},
@@ -141,9 +152,19 @@ func newFixture(t *testing.T, o options) *fixture {
 		rem.DeletionTimestamp = &metav1.Time{Time: now()}
 	}
 
+	if o.machineDeleting {
+		machine.Finalizers = []string{"test"}
+		machine.DeletionTimestamp = &metav1.Time{Time: now()}
+	}
+
+	objects := []client.Object{machine, tm, hw, rem}
+	if !o.withoutCluster {
+		objects = append(objects, cluster)
+	}
+
 	s := scheme(g)
 	mgmt := fake.NewClientBuilder().WithScheme(s).
-		WithObjects(cluster, machine, tm, hw, rem).
+		WithObjects(objects...).
 		WithStatusSubresource(&infrastructurev1.TinkerbellRemediation{}, &clusterv1.Machine{}, &rufiov2.Job{}).
 		Build()
 
@@ -244,7 +265,7 @@ func TestRemediationPowersOffThenOn(t *testing.T) {
 	g.Expect(f.remediation(g).Status.Phase).To(Equal(infrastructurev1.RemediationPhaseRunning))
 	g.Expect(f.remediation(g).Finalizers).To(ContainElement(infrastructurev1.RemediationFinalizer))
 
-	off := f.job(g, machineName+"-remediation-0")
+	off := f.job(g, jobName(0, ""))
 	g.Expect(off.Spec.HardwareRef.Name).To(Equal(hwName))
 	g.Expect(off.Spec.Operations).To(HaveLen(1))
 	g.Expect(*off.Spec.Operations[0].PowerAction).To(Equal(rufiov2.PowerActionHardOff))
@@ -253,16 +274,16 @@ func TestRemediationPowersOffThenOn(t *testing.T) {
 	f.reconcile(g)
 	g.Expect(f.node(g).Spec.Taints).To(BeEmpty())
 
-	f.completeJob(g, machineName+"-remediation-0")
+	f.completeJob(g, jobName(0, ""))
 	f.reconcile(g)
 
 	g.Expect(f.node(g).Spec.Taints).To(ContainElement(remediation.OutOfServiceTaint()))
 	g.Expect(f.remediation(g).Status.OutOfServiceTaintAdded).To(BeTrue())
 
-	on := f.job(g, machineName+"-remediation-0-on")
+	on := f.job(g, jobName(0, "-on"))
 	g.Expect(*on.Spec.Operations[0].PowerAction).To(Equal(rufiov2.PowerActionOn))
 
-	f.completeJob(g, machineName+"-remediation-0-on")
+	f.completeJob(g, jobName(0, "-on"))
 	f.reconcile(g)
 
 	rem := f.remediation(g)
@@ -278,11 +299,11 @@ func TestRemediationSkipsTaintWhenClusterUnreachable(t *testing.T) {
 	f := newFixture(t, options{unreachable: true})
 
 	f.reconcile(g)
-	f.completeJob(g, machineName+"-remediation-0")
+	f.completeJob(g, jobName(0, ""))
 	f.reconcile(g)
 
 	g.Expect(f.remediation(g).Status.OutOfServiceTaintAdded).To(BeFalse())
-	f.job(g, machineName+"-remediation-0-on") // powered on anyway
+	f.job(g, jobName(0, "-on")) // powered on anyway
 }
 
 func TestRemediationRetriesAfterTimeout(t *testing.T) {
@@ -299,7 +320,7 @@ func TestRemediationRetriesAfterTimeout(t *testing.T) {
 	rem := f.remediation(g)
 	g.Expect(rem.Status.RetryCount).To(BeEquivalentTo(1))
 	g.Expect(rem.Status.Phase).To(Equal(infrastructurev1.RemediationPhaseRunning))
-	f.job(g, machineName+"-remediation-1")
+	f.job(g, jobName(1, ""))
 }
 
 func TestRemediationKeepsWaitingBeforeTheTimeout(t *testing.T) {
@@ -358,4 +379,75 @@ func TestRemediationWaitsWhilePaused(t *testing.T) {
 	jobs := &rufiov2.JobList{}
 	g.Expect(f.mgmt.List(context.Background(), jobs)).To(Succeed())
 	g.Expect(jobs.Items).To(BeEmpty())
+}
+
+func TestRemediationOfASecondEpisodePowerCyclesAgain(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	f := newFixture(t, options{})
+	ctx := context.Background()
+
+	// The first remediation power cycles the machine, which recovers: the MachineHealthCheck
+	// deletes the remediation.
+	f.reconcile(g)
+	f.completeJob(g, jobName(0, ""))
+	f.reconcile(g)
+	f.completeJob(g, jobName(0, "-on"))
+	f.reconcile(g)
+	g.Expect(f.remediation(g).Status.Phase).To(Equal(infrastructurev1.RemediationPhaseWaiting))
+
+	g.Expect(f.mgmt.Delete(ctx, f.remediation(g))).To(Succeed())
+	f.reconcile(g)
+
+	// The machine fails again: a new remediation of the same name, with a new UID.
+	second := &infrastructurev1.TinkerbellRemediation{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: machineName, Namespace: ns, UID: "22222222-0000-0000-0000-000000000000",
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: clusterv1.GroupVersion.String(), Kind: "Machine", Name: machineName, UID: "machine-uid",
+			}},
+		},
+		Spec: infrastructurev1.TinkerbellRemediationSpec{Strategy: infrastructurev1.RemediationStrategy{
+			Type: infrastructurev1.RemediationTypeReboot, RetryLimit: 1, TimeoutSeconds: 600,
+		}},
+	}
+	g.Expect(f.mgmt.Create(ctx, second)).To(Succeed())
+
+	f.reconcile(g)
+
+	g.Expect(f.remediation(g).Status.Phase).To(Equal(infrastructurev1.RemediationPhaseRunning),
+		"the Jobs of the first remediation do not count for the second")
+	f.job(g, machineName+"-remediation-22222222-0")
+}
+
+func TestRemediationLeavesADeletingMachineAlone(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	f := newFixture(t, options{machineDeleting: true})
+	f.reconcile(g)
+
+	jobs := &rufiov2.JobList{}
+	g.Expect(f.mgmt.List(context.Background(), jobs)).To(Succeed())
+	g.Expect(jobs.Items).To(BeEmpty(), "a Machine being deleted is not power cycled")
+	g.Expect(f.remediation(g).Status.Phase).NotTo(Equal(infrastructurev1.RemediationPhaseEscalated))
+}
+
+func TestRemediationWithoutTheClusterObject(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	f := newFixture(t, options{withoutCluster: true})
+	g.Expect(func() { f.reconcile(g) }).NotTo(Panic())
+	f.job(g, jobName(0, ""))
+}
+
+func TestMachineToRemediation(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	reqs := remediation.MachineToRemediation(context.Background(), &clusterv1.Machine{ObjectMeta: metav1.ObjectMeta{Name: machineName, Namespace: ns}})
+	g.Expect(reqs).To(HaveLen(1))
+	g.Expect(reqs[0].NamespacedName).To(Equal(types.NamespacedName{Name: machineName, Namespace: ns}))
 }
