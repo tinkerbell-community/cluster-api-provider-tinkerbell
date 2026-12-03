@@ -54,6 +54,10 @@ const (
 	// succeed, so the Hardware may still hold the previous machine's data. Hardware carrying it is
 	// never selected until an operator removes it. Its value says what failed.
 	HardwareDeprovisionFailedAnnotation = "hardware.tinkerbell.org/capt-deprovision-failed"
+
+	// FailureDomainLabel names the failure domain a Hardware belongs to. A machine placed in a
+	// failure domain only selects Hardware whose label names that domain.
+	FailureDomainLabel = "infrastructure.cluster.x-k8s.io/failure-domain"
 )
 
 var (
@@ -335,6 +339,7 @@ func (scope *machineReconcileScope) ensureHardware() (*tinkv2.Hardware, error) {
 	}
 
 	scope.tinkerbellMachine.Spec.HardwareName = hw.Name
+	scope.tinkerbellMachine.Status.FailureDomain = hw.Labels[FailureDomainLabel]
 	scope.tinkerbellMachine.Spec.ProviderID = fmt.Sprintf("%s://%s/%s", ProviderIDScheme, hw.Namespace, hw.Name)
 
 	// Persist the hardware's namespace as the target namespace for all
@@ -382,9 +387,23 @@ func (scope *machineReconcileScope) hardwareForMachine() (*tinkv2.Hardware, erro
 
 	var matchingHardware []tinkv2.Hardware
 
+	domain := scope.failureDomain()
+
 	// OR all of the required terms by selecting each individually, we could end up with duplicates in matchingHardware
 	// but it doesn't matter
 	for i := range hardwareSelector.Required {
+		// A machine placed in a failure domain only takes Hardware of that domain: there is no
+		// fallback to another, which would defeat spreading.
+		if domain != "" {
+			hardwareSelector.Required[i].LabelSelector.MatchExpressions = append(
+				hardwareSelector.Required[i].LabelSelector.MatchExpressions,
+				metav1.LabelSelectorRequirement{
+					Key:      FailureDomainLabel,
+					Operator: metav1.LabelSelectorOpIn,
+					Values:   []string{domain},
+				})
+		}
+
 		var matched tinkv2.HardwareList
 
 		// add a selector for unselected hardware
@@ -422,6 +441,15 @@ func (scope *machineReconcileScope) hardwareForMachine() (*tinkv2.Hardware, erro
 	}
 	// nothing was found
 	return nil, ErrNoHardwareAvailable
+}
+
+// failureDomain is the failure domain Cluster API placed the machine in, or "".
+func (scope *machineReconcileScope) failureDomain() string {
+	if scope.machine == nil {
+		return ""
+	}
+
+	return scope.machine.Spec.FailureDomain
 }
 
 // selectable reports whether hw may be claimed by a machine: it is neither in maintenance nor

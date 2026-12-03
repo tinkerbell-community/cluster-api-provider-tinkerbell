@@ -23,6 +23,8 @@ import (
 	. "github.com/onsi/gomega" //nolint:revive // one day we will remove gomega
 	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	"sigs.k8s.io/cluster-api/util/conditions"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	infrastructurev1 "github.com/tinkerbell/cluster-api-provider-tinkerbell/api/v1beta2"
@@ -98,4 +100,50 @@ func TestHardwareForMachineSkipsQuarantinedHardware(t *testing.T) {
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(hw.Name).To(Equal("claimed"))
 	})
+}
+
+func failureDomainHardware(name, domain string) *tinkv2.Hardware {
+	return selectionHardware(name, map[string]string{FailureDomainLabel: domain, "role": "worker"}, nil)
+}
+
+func scopeInFailureDomain(cl client.Client, domain string) *machineReconcileScope {
+	scope := selectionScope(cl, "m")
+	scope.machine = &clusterv1.Machine{Spec: clusterv1.MachineSpec{FailureDomain: domain}}
+	scope.tinkerbellMachine.Spec.HardwareAffinity = &infrastructurev1.HardwareAffinity{
+		Required: []infrastructurev1.HardwareAffinityTerm{{
+			LabelSelector: metav1.LabelSelector{MatchLabels: map[string]string{"role": "worker"}},
+		}},
+	}
+
+	return scope
+}
+
+func TestHardwareForMachineHonoursFailureDomain(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	// rack-a sorts first, so it would be chosen without the failure domain.
+	cl := newHardwareTestClient(g, failureDomainHardware("a-1", "rack-a"), failureDomainHardware("b-1", "rack-b"))
+
+	hw, err := scopeInFailureDomain(cl, "rack-b").hardwareForMachine()
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(hw.Name).To(Equal("b-1"))
+}
+
+func TestNoHardwareInFailureDomain(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	cl := newHardwareTestClient(g, failureDomainHardware("a-1", "rack-a"))
+	scope := scopeInFailureDomain(cl, "rack-b")
+
+	_, err := scope.hardwareForMachine()
+	g.Expect(err).To(MatchError(ErrNoHardwareAvailable), "strict: no fallback to another failure domain")
+
+	scope.reportHardwareSelection(err)
+
+	selected := conditions.Get(scope.tinkerbellMachine, infrastructurev1.HardwareSelectedCondition)
+	g.Expect(selected).NotTo(BeNil())
+	g.Expect(selected.Reason).To(Equal(infrastructurev1.NoHardwareAvailableReason))
+	g.Expect(selected.Message).To(ContainSubstring("rack-b"))
 }

@@ -31,6 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	infrastructurev1 "github.com/tinkerbell/cluster-api-provider-tinkerbell/api/v1beta2"
+	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/machine"
 )
 
 // machineWithWorkflowState reconciles a machine whose Hardware is available and whose Workflow is
@@ -154,4 +155,32 @@ func TestReadySummaryFollowsProvisioned(t *testing.T) {
 	ready := conditions.Get(tm, clusterv1.ReadyCondition)
 	g.Expect(ready).NotTo(BeNil())
 	g.Expect(ready.Status).To(Equal(metav1.ConditionTrue))
+}
+
+func TestMachineReportsHardwareFailureDomain(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	hardwareUUID := uuid.New().String()
+	hw := validHardware(hardwareName, hardwareUUID, hardwareIP)
+	hw.Labels = map[string]string{machine.FailureDomainLabel: "rack-a"}
+
+	wf := validWorkflow(tinkerbellMachineName, clusterNamespace)
+	wf.Status.Metadata.Workflow.State = tinkv2.StateRunning
+
+	cl := kubernetesClientWithObjects(t, []runtime.Object{
+		validTinkerbellMachine(tinkerbellMachineName, clusterNamespace, machineName, hardwareUUID),
+		validCluster(clusterName, clusterNamespace),
+		validTinkerbellCluster(clusterName, clusterNamespace),
+		hw,
+		validMachine(machineName, clusterNamespace, clusterName),
+		validSecret(machineName, clusterNamespace),
+		wf,
+	})
+
+	_, err := reconcileMachineWithClient(cl, tinkerbellMachineName, clusterNamespace)
+	g.Expect(err).NotTo(HaveOccurred())
+
+	// The Machine asked for no failure domain; the Hardware's is reported anyway.
+	g.Expect(getTinkerbellMachine(g, cl).Status.FailureDomain).To(Equal("rack-a"))
 }

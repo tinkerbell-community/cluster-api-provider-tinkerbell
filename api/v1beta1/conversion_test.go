@@ -26,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/apitesting/fuzzer"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	runtimeserializer "k8s.io/apimachinery/pkg/runtime/serializer"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/randfill"
 
 	infrav2 "github.com/tinkerbell/cluster-api-provider-tinkerbell/api/v1beta2"
@@ -405,4 +406,58 @@ func TestProvisioningAttemptsSurviveRoundTrip(t *testing.T) {
 	if got.Status.ProvisioningAttempts != 2 {
 		t.Errorf("provisioningAttempts lost in the round trip: got %d", got.Status.ProvisioningAttempts)
 	}
+}
+
+func TestFailureDomainsSurviveRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	t.Run("TinkerbellCluster", func(t *testing.T) {
+		t.Parallel()
+
+		controlPlane := true
+		domains := []clusterv1.FailureDomain{{Name: "rack-a", ControlPlane: &controlPlane, Attributes: map[string]string{"pdu": "1"}}}
+
+		want := &infrav2.TinkerbellCluster{}
+		want.Spec.FailureDomains = domains
+		want.Status.FailureDomains = domains
+
+		spoke := &TinkerbellCluster{}
+		if err := ConvertClusterFromHub(spoke, want); err != nil {
+			t.Fatalf("ConvertClusterFromHub: %v", err)
+		}
+
+		got := &infrav2.TinkerbellCluster{}
+		if err := ConvertClusterToHub(spoke, got); err != nil {
+			t.Fatalf("ConvertClusterToHub: %v", err)
+		}
+
+		if diff := cmp.Diff(want.Spec.FailureDomains, got.Spec.FailureDomains); diff != "" {
+			t.Errorf("spec.failureDomains lost (-want +got):\n%s", diff)
+		}
+
+		if diff := cmp.Diff(want.Status.FailureDomains, got.Status.FailureDomains); diff != "" {
+			t.Errorf("status.failureDomains lost (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("TinkerbellMachine", func(t *testing.T) {
+		t.Parallel()
+
+		want := &infrav2.TinkerbellMachine{}
+		want.Status.FailureDomain = "rack-a"
+
+		spoke := &TinkerbellMachine{}
+		if err := ConvertMachineFromHub(spoke, want); err != nil {
+			t.Fatalf("ConvertMachineFromHub: %v", err)
+		}
+
+		got := &infrav2.TinkerbellMachine{}
+		if err := ConvertMachineToHub(spoke, got); err != nil {
+			t.Fatalf("ConvertMachineToHub: %v", err)
+		}
+
+		if got.Status.FailureDomain != "rack-a" {
+			t.Errorf("status.failureDomain lost: got %q", got.Status.FailureDomain)
+		}
+	})
 }

@@ -93,6 +93,8 @@ func ConvertClusterToHub(src *TinkerbellCluster, dst *infrav2.TinkerbellCluster)
 	} else if ok {
 		// Restore hub-only fields that were stashed in a previous ConvertFrom.
 		dst.Spec.Tasks = restored.Spec.Tasks
+		dst.Spec.FailureDomains = restored.Spec.FailureDomains
+		dst.Status.FailureDomains = restored.Status.FailureDomains
 	}
 
 	return nil
@@ -154,6 +156,7 @@ func ConvertMachineToHub(src *TinkerbellMachine, dst *infrav2.TinkerbellMachine)
 		dst.Spec.TemplateRef = restored.Spec.TemplateRef
 		dst.Spec.AddressFromPool = restored.Spec.AddressFromPool
 		dst.Status.ProvisioningAttempts = restored.Status.ProvisioningAttempts
+		dst.Status.FailureDomain = restored.Status.FailureDomain
 	}
 
 	return nil

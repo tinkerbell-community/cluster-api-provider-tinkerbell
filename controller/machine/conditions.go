@@ -73,6 +73,11 @@ func (scope *machineReconcileScope) reportHardwareSelection(err error) {
 
 // noHardwareMessage says what selection looked for when it found nothing.
 func (scope *machineReconcileScope) noHardwareMessage() string {
+	if domain := scope.failureDomain(); domain != "" {
+		return fmt.Sprintf("no unclaimed Hardware in failure domain %q (label %s) matches the machine's hardwareAffinity",
+			domain, FailureDomainLabel)
+	}
+
 	return "no unclaimed Hardware matches the machine's hardwareAffinity"
 }
 

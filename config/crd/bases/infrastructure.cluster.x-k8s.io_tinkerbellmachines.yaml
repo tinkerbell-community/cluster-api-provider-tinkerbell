@@ -1883,6 +1883,13 @@ spec:
                   can be added as events to the Machine object and/or logged in the
                   controller's output.
                 type: string
+              failureDomain:
+                description: |-
+                  FailureDomain is the failure domain of the selected Hardware: the value of its
+                  infrastructure.cluster.x-k8s.io/failure-domain label. Cluster API reports it on the Machine.
+                maxLength: 256
+                minLength: 1
+                type: string
               initialization:
                 description: |-
                   Initialization provides observations of the TinkerbellMachine initialization process.

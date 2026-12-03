@@ -224,6 +224,7 @@ func (crc *clusterReconcileContext) reconcile() error {
 	// under the v1beta1 contract and status.initialization.provisioned under
 	// v1beta2. Both are set to maintain backward compatibility during upgrades.
 	crc.tinkerbellCluster.Status.Ready = true
+	crc.tinkerbellCluster.Status.FailureDomains = reportedFailureDomains(crc.tinkerbellCluster.Spec.FailureDomains)
 	crc.tinkerbellCluster.Status.Initialization = &infrastructurev1.TinkerbellClusterInitializationStatus{
 		Provisioned: new(true),
 	}
@@ -235,6 +236,21 @@ func (crc *clusterReconcileContext) reconcile() error {
 	}
 
 	return nil
+}
+
+// reportedFailureDomains returns a copy of the failure domains the cluster declares, which is
+// what it reports to Cluster API.
+func reportedFailureDomains(spec []clusterv1.FailureDomain) []clusterv1.FailureDomain {
+	if len(spec) == 0 {
+		return nil
+	}
+
+	reported := make([]clusterv1.FailureDomain, len(spec))
+	for i := range spec {
+		spec[i].DeepCopyInto(&reported[i])
+	}
+
+	return reported
 }
 
 func (crc *clusterReconcileContext) reconcileDelete() error {

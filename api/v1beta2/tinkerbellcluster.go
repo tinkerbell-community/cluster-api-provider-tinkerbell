@@ -76,6 +76,18 @@ type TinkerbellClusterSpec struct {
 	//
 	// +optional
 	TemplateRef *ObjectRef `json:"templateRef,omitempty"`
+
+	// FailureDomains are the failure domains this cluster's machines can be placed in. They are
+	// reported in status.failureDomains, from where Cluster API offers them to control plane and
+	// MachineDeployment placement. A Hardware belongs to the failure domain its
+	// infrastructure.cluster.x-k8s.io/failure-domain label names, and a machine placed in a
+	// failure domain only selects Hardware of that domain.
+	//
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=64
+	FailureDomains []clusterv1.FailureDomain `json:"failureDomains,omitempty"`
 }
 
 // TinkerbellClusterStatus defines the observed state of TinkerbellCluster.
@@ -88,6 +100,13 @@ type TinkerbellClusterStatus struct {
 	// NOTE: Fields in this struct are part of the Cluster API contract and are used to orchestrate initial Cluster provisioning.
 	// +optional
 	Initialization *TinkerbellClusterInitializationStatus `json:"initialization,omitempty"`
+
+	// FailureDomains are the failure domains of spec.failureDomains, reported for Cluster API.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=64
+	FailureDomains []clusterv1.FailureDomain `json:"failureDomains,omitempty"`
 
 	// Conditions defines current service state of the TinkerbellCluster.
 	// +optional

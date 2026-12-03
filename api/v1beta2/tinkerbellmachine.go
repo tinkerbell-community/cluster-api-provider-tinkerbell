@@ -218,6 +218,13 @@ type TinkerbellMachineStatus struct {
 	// +optional
 	TargetNamespace string `json:"targetNamespace,omitempty"`
 
+	// FailureDomain is the failure domain of the selected Hardware: the value of its
+	// infrastructure.cluster.x-k8s.io/failure-domain label. Cluster API reports it on the Machine.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=256
+	FailureDomain string `json:"failureDomain,omitempty"`
+
 	// ProvisioningAttempts is how many Workflows CAPT has created to provision this machine. A
 	// Workflow that fails or times out is recreated until --max-provisioning-attempts is reached.
 	// +optional
