@@ -95,6 +95,7 @@ func validateMachineSpec(namespace string, spec *infrastructurev1.TinkerbellMach
 	}
 
 	allErrs = append(allErrs, validateSource(fieldBasePath, spec.Tasks, spec.TemplateInline, spec.TemplateRef)...)
+	allErrs = append(allErrs, validateDeprovision(fieldBasePath.Child("deprovision"), spec.Deprovision)...)
 	allErrs = append(allErrs, validateReferences(fieldBasePath, namespace, &spec.TinkerbellMachineConfig)...)
 
 	return allErrs

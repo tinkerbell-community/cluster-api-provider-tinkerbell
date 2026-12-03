@@ -78,6 +78,7 @@ func validateMachineTemplateSource(tmt *infrastructurev1.TinkerbellMachineTempla
 
 	errs := validateSource(path, spec.Tasks, spec.TemplateInline, spec.TemplateRef)
 	errs = append(errs, validateReferences(path, tmt.Namespace, &spec)...)
+	errs = append(errs, validateDeprovision(path.Child("deprovision"), spec.Deprovision)...)
 
 	return deprecationWarnings(path, spec.TemplateInline, spec.TemplateRef),
 		aggregateObjErrors(tmt.GroupVersionKind().GroupKind(), tmt.Name, errs)

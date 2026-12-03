@@ -232,3 +232,24 @@ func Test_webhook_rejects_a_v1beta1_write_restoring_tasks_next_to_a_template(t *
 	_, err := (&TinkerbellMachine{}).ValidateCreate(context.Background(), written)
 	g.Expect(err).To(MatchError(ContainSubstring("at most one of tasks, templateInline and templateRef may be set")))
 }
+
+func TestValidateDeprovisionRejectsInlineReferences(t *testing.T) {
+	t.Parallel()
+
+	tasks := []infrastructurev1.MachineTask{{
+		Name: "wipe",
+		TaskInline: &tinkv2.TaskSpec{
+			Actions:    []tinkv2.Action{{Name: "wipe", Image: "alpine"}},
+			References: map[string]tinkv2.Reference{"secret": {Resource: "secrets", Name: "s"}},
+		},
+	}}
+
+	errs := validateDeprovision(field.NewPath("spec", "deprovision"), &infrastructurev1.Deprovision{Tasks: tasks})
+	if len(errs) == 0 {
+		t.Fatal("an inline deprovision Task with references must be rejected")
+	}
+
+	if errs := validateDeprovision(field.NewPath("spec", "deprovision"), nil); len(errs) != 0 {
+		t.Errorf("no deprovision is valid: %v", errs)
+	}
+}

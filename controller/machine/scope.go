@@ -399,11 +399,25 @@ func (scope *machineReconcileScope) DeleteMachineWithDependencies() error { //no
 			return err
 		}
 
+		if err := scope.removeDeprovisionWorkflow(); err != nil {
+			return err
+		}
+
 		return scope.releaseClaimAndFinalizer()
 	}
 
-	if err := scope.removeDependencies(); err != nil {
+	// The deprovision Workflow's Tasks are the machine's too; keep them while it may run.
+	if err := scope.removeDependenciesExcept(scope.deprovisionTaskNames()); err != nil {
 		return err
+	}
+
+	done, err := scope.reconcileDeprovision(hw)
+	if err != nil {
+		return fmt.Errorf("deprovisioning Hardware: %w", err)
+	}
+
+	if !done {
+		return nil
 	}
 
 	// The hardware has no BMC.
@@ -440,11 +454,17 @@ func (scope *machineReconcileScope) DeleteMachineWithDependencies() error { //no
 
 // removeDependencies removes the Template, Tasks and Workflow linked to the Machine/Hardware.
 func (scope *machineReconcileScope) removeDependencies() error {
+	return scope.removeDependenciesExcept(nil)
+}
+
+// removeDependenciesExcept removes the Template, the Tasks other than those named in keep, and
+// the provisioning Workflow of the machine.
+func (scope *machineReconcileScope) removeDependenciesExcept(keep map[string]bool) error {
 	if err := scope.removeTemplate(); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("removing Template: %w", err)
 	}
 
-	if err := scope.removeTasks(nil); err != nil {
+	if err := scope.removeTasks(keep); err != nil {
 		return fmt.Errorf("removing Tasks: %w", err)
 	}
 

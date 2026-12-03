@@ -482,3 +482,51 @@ func TestNodeLabelSyncSurvivesRoundTrip(t *testing.T) {
 		t.Errorf("nodeLabelSync lost (-want +got):\n%s", diff)
 	}
 }
+
+func TestDeprovisionSurvivesRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	deprovision := &infrav2.Deprovision{Tasks: sampleTasks(), TimeoutSeconds: 900}
+
+	t.Run("TinkerbellMachine", func(t *testing.T) {
+		t.Parallel()
+
+		want := &infrav2.TinkerbellMachine{}
+		want.Spec.Deprovision = deprovision
+
+		spoke := &TinkerbellMachine{}
+		if err := ConvertMachineFromHub(spoke, want); err != nil {
+			t.Fatalf("ConvertMachineFromHub: %v", err)
+		}
+
+		got := &infrav2.TinkerbellMachine{}
+		if err := ConvertMachineToHub(spoke, got); err != nil {
+			t.Fatalf("ConvertMachineToHub: %v", err)
+		}
+
+		if diff := cmp.Diff(want.Spec.Deprovision, got.Spec.Deprovision, cmpOpts); diff != "" {
+			t.Errorf("deprovision lost (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("TinkerbellMachineTemplate", func(t *testing.T) {
+		t.Parallel()
+
+		want := &infrav2.TinkerbellMachineTemplate{}
+		want.Spec.Template.Spec.Deprovision = deprovision
+
+		spoke := &TinkerbellMachineTemplate{}
+		if err := ConvertMachineTemplateFromHub(spoke, want); err != nil {
+			t.Fatalf("ConvertMachineTemplateFromHub: %v", err)
+		}
+
+		got := &infrav2.TinkerbellMachineTemplate{}
+		if err := ConvertMachineTemplateToHub(spoke, got); err != nil {
+			t.Fatalf("ConvertMachineTemplateToHub: %v", err)
+		}
+
+		if diff := cmp.Diff(want.Spec.Template.Spec.Deprovision, got.Spec.Template.Spec.Deprovision, cmpOpts); diff != "" {
+			t.Errorf("deprovision lost (-want +got):\n%s", diff)
+		}
+	})
+}

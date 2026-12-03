@@ -220,12 +220,12 @@ func (scope *machineReconcileScope) defaultBootOptions(hw *tinkv2.Hardware) (*ti
 //
 // Nothing is created until everything the Workflow needs is known to be there: the referenced
 // Tasks exist, no inline Task's name is taken, and the boot options and references resolve.
-func (scope *machineReconcileScope) createTaskWorkflow(hw *tinkv2.Hardware, tasks []infrastructurev1.MachineTask, origin string) error {
+func (scope *machineReconcileScope) createTaskWorkflow(hw *tinkv2.Hardware, tasks []infrastructurev1.MachineTask, origin string, opts workflowOptions) error {
 	if len(hw.Spec.StorageDevices) < 1 {
 		return ErrHardwareMissingDiskConfiguration
 	}
 
-	refs, inline, err := scope.resolveTasks(tasks, origin)
+	refs, inline, err := scope.resolveTasks(tasks, origin, opts.taskPrefix)
 	if err != nil {
 		return err
 	}
@@ -235,16 +235,19 @@ func (scope *machineReconcileScope) createTaskWorkflow(hw *tinkv2.Hardware, task
 		return err
 	}
 
-	references, err := scope.workflowReferences(hw)
-	if err != nil {
-		return err
+	var references map[string]tinkv2.Reference
+
+	if opts.references {
+		if references, err = scope.workflowReferences(hw); err != nil {
+			return err
+		}
 	}
 
 	if err := scope.ensureTasks(inline); err != nil {
 		return err
 	}
 
-	wf := scope.taskWorkflow(hw, refs, boot, references)
+	wf := scope.taskWorkflow(hw, refs, boot, references, opts)
 	if err := scope.setResourceOwnership(wf); err != nil {
 		return fmt.Errorf("setting workflow ownership: %w", err)
 	}
@@ -262,7 +265,7 @@ func (scope *machineReconcileScope) createTaskWorkflow(hw *tinkv2.Hardware, task
 // Tasks to create for the machine. Every referenced Task must exist (all missing ones are
 // reported together) and be one the user manages, and an inline Task's name must not be taken by
 // a Task that is not the machine's.
-func (scope *machineReconcileScope) resolveTasks(tasks []infrastructurev1.MachineTask, origin string) ([]tinkv2.SimpleReference, []tinkv2.Task, error) {
+func (scope *machineReconcileScope) resolveTasks(tasks []infrastructurev1.MachineTask, origin, prefix string) ([]tinkv2.SimpleReference, []tinkv2.Task, error) {
 	refs := make([]tinkv2.SimpleReference, len(tasks))
 
 	var (
@@ -272,7 +275,7 @@ func (scope *machineReconcileScope) resolveTasks(tasks []infrastructurev1.Machin
 
 	for i, task := range tasks {
 		if task.TaskRef == nil {
-			created := scope.inlineTask(task)
+			created := scope.inlineTask(task, prefix)
 			if err := scope.setResourceOwnership(&created); err != nil {
 				return nil, nil, fmt.Errorf("setting Task ownership: %w", err)
 			}
@@ -350,15 +353,24 @@ func (scope *machineReconcileScope) referencedTask(task infrastructurev1.Machine
 // taskWorkflow returns the machine's Workflow running the Tasks refs on hw, each with its boot
 // options from boot (index-aligned), with the rendered references, the machine's vars, and the
 // machine variables in its template map.
-func (scope *machineReconcileScope) taskWorkflow(hw *tinkv2.Hardware, refs []tinkv2.SimpleReference, boot []*tinkv2.BootOptions, references map[string]tinkv2.Reference) *tinkv2.Workflow {
+func (scope *machineReconcileScope) taskWorkflow(
+	hw *tinkv2.Hardware, refs []tinkv2.SimpleReference, boot []*tinkv2.BootOptions, references map[string]tinkv2.Reference, opts workflowOptions,
+) *tinkv2.Workflow {
 	wf := &tinkv2.Workflow{
-		ObjectMeta: metav1.ObjectMeta{Name: scope.tinkerbellMachine.Name, Namespace: scope.tinkerbellNamespace()},
+		ObjectMeta: metav1.ObjectMeta{Name: opts.name, Namespace: scope.tinkerbellNamespace()},
 		Spec: tinkv2.WorkflowSpec{
 			Globals:    &tinkv2.Extra{TemplateMap: scope.taskTemplateData(hw)},
 			References: references,
-			Vars:       maps.Clone(scope.tinkerbellMachine.Spec.Vars),
 			Tasks:      make([]tinkv2.WorkflowTask, len(refs)),
 		},
+	}
+
+	if opts.references {
+		wf.Spec.Vars = maps.Clone(scope.tinkerbellMachine.Spec.Vars)
+	}
+
+	if opts.timeoutSeconds > 0 {
+		wf.Spec.TimeoutSeconds = &opts.timeoutSeconds
 	}
 
 	for i, ref := range refs {
@@ -375,11 +387,30 @@ func (scope *machineReconcileScope) taskWorkflow(hw *tinkv2.Hardware, refs []tin
 	return wf
 }
 
-// inlineTask returns the Task CAPT creates for the machine from an inline tasks entry.
-func (scope *machineReconcileScope) inlineTask(task infrastructurev1.MachineTask) tinkv2.Task {
+// workflowOptions says which of the machine's Workflows createTaskWorkflow builds.
+type workflowOptions struct {
+	// name is the Workflow's name.
+	name string
+	// taskPrefix goes between the machine's name and an inline entry's name in the Task's name.
+	taskPrefix string
+	// timeoutSeconds, when positive, bounds the Workflow.
+	timeoutSeconds int64
+	// references adds the machine's references and vars to the Workflow.
+	references bool
+}
+
+// provisioningWorkflow is the Workflow that installs the machine: named after it, with its
+// references and vars.
+func (scope *machineReconcileScope) provisioningWorkflow() workflowOptions {
+	return workflowOptions{name: scope.tinkerbellMachine.Name, references: true}
+}
+
+// inlineTask returns the Task CAPT creates for the machine from an inline tasks entry, named
+// after the machine, prefix and the entry.
+func (scope *machineReconcileScope) inlineTask(task infrastructurev1.MachineTask, prefix string) tinkv2.Task {
 	return tinkv2.Task{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      scope.tinkerbellMachine.Name + "-" + task.Name,
+			Name:      scope.tinkerbellMachine.Name + "-" + prefix + task.Name,
 			Namespace: scope.tinkerbellNamespace(),
 		},
 		Spec: *task.TaskInline.DeepCopy(),

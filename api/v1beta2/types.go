@@ -141,3 +141,27 @@ type TinkerbellMachineTemplateResource struct {
 	// Spec is the specification of the desired behavior of the machine.
 	Spec TinkerbellMachineConfig `json:"spec"`
 }
+
+// Deprovision is run on a machine's Hardware when the machine is deleted, before the Hardware is
+// powered off and released: typically Tasks that boot the installer environment and wipe the
+// disks, so that the next machine does not find the previous one's data.
+type Deprovision struct {
+	// Tasks are run in order, as spec.tasks are: each given inline or by reference, with the same
+	// boot option defaults. An inline Task cannot set references.
+	//
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=8
+	Tasks []MachineTask `json:"tasks"`
+
+	// TimeoutSeconds bounds the whole deprovision Workflow. A deprovision that fails or times out
+	// does not stop the deletion: the Hardware is marked
+	// hardware.tinkerbell.org/capt-deprovision-failed and is not selected again until an operator
+	// removes that annotation.
+	//
+	// +optional
+	// +kubebuilder:default=1800
+	// +kubebuilder:validation:Minimum=60
+	TimeoutSeconds int32 `json:"timeoutSeconds,omitempty"`
+}

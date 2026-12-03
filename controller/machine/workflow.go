@@ -146,7 +146,7 @@ func (scope *machineReconcileScope) newWorkflow(hw *tinkv2.Hardware) (*tinkv2.Wo
 func (scope *machineReconcileScope) createWorkflow(hw *tinkv2.Hardware) error {
 	// A machine provisioned from a Task list never takes the template path below.
 	if tasks, origin := scope.taskSource(hw); len(tasks) > 0 {
-		return scope.createTaskWorkflow(hw, tasks, origin)
+		return scope.createTaskWorkflow(hw, tasks, origin, scope.provisioningWorkflow())
 	}
 
 	scope.warnIgnoredReferences()

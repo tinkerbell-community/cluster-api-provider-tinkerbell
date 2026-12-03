@@ -108,6 +108,12 @@ type TinkerbellMachineConfig struct {
 	// machine's address. Immutable once Hardware is selected.
 	// +optional
 	AddressFromPool *ipamv1.IPPoolReference `json:"addressFromPool,omitempty"`
+
+	// Deprovision is run on the Hardware when the machine is deleted, before it is powered off
+	// and released. It is read at deletion time, so changing it never touches a running machine.
+	// It needs a Hardware with a BMC that was provisioned; otherwise it is skipped.
+	// +optional
+	Deprovision *Deprovision `json:"deprovision,omitempty"`
 }
 
 // TinkerbellMachineSpec defines the desired state of TinkerbellMachine.

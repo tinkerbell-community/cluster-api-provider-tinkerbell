@@ -85,6 +85,21 @@ func validateTask(path *field.Path, task infrastructurev1.MachineTask) field.Err
 	return errs
 }
 
+// validateDeprovision checks the deprovision Tasks at path like tasks entries.
+func validateDeprovision(path *field.Path, deprovision *infrastructurev1.Deprovision) field.ErrorList {
+	if deprovision == nil {
+		return nil
+	}
+
+	var errs field.ErrorList
+
+	for i, task := range deprovision.Tasks {
+		errs = append(errs, validateTask(path.Child("tasks").Index(i), task)...)
+	}
+
+	return errs
+}
+
 // deprecationWarnings warns about the deprecated template fields set in the spec at path.
 func deprecationWarnings(path *field.Path, templateInline string, templateRef *infrastructurev1.ObjectRef) admission.Warnings {
 	var warnings admission.Warnings
