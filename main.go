@@ -65,6 +65,7 @@ type config struct {
 	WebhookCertDir                string
 	TinkerbellClusterConcurrency  int
 	TinkerbellMachineConcurrency  int
+	MaxProvisioningAttempts       int
 	TinkerbellHardwareConcurrency int
 	TinkerbellTemplateConcurrency int
 	TinkerbellWorkflowConcurrency int
@@ -200,6 +201,8 @@ func (c *config) setupReconcilers(ctx context.Context, log logr.Logger, rs *runt
 		WatchManager:       result.WatchManager,
 		Scheme:             rs,
 		WatchFilterValue:   c.WatchFilterValue,
+
+		MaxProvisioningAttempts: c.MaxProvisioningAttempts,
 	}).SetupWithManager(ctx, mgr, controller.Options{MaxConcurrentReconciles: c.TinkerbellMachineConcurrency}, rs); err != nil {
 		return fmt.Errorf("unable to setup TinkerbellMachine controller:%w", err)
 	}
@@ -346,6 +349,12 @@ func (c *config) initFlags(fs *flag.FlagSet) { //nolint:funlen
 		"tinkerbellmachine-concurrency",
 		10,
 		"Number of TinkerbellMachines to process simultaneously",
+	)
+
+	fs.IntVar(&c.MaxProvisioningAttempts,
+		"max-provisioning-attempts",
+		machine.DefaultMaxProvisioningAttempts,
+		"How many Workflows are created to provision a machine before giving up; a failed or timed-out Workflow is recreated until then",
 	)
 
 	fs.IntVar(&c.TinkerbellHardwareConcurrency,

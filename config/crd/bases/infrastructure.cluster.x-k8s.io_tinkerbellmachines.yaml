@@ -1895,6 +1895,12 @@ spec:
                       NOTE: this field is part of the Cluster API contract, and it is used to orchestrate initial Machine provisioning.
                     type: boolean
                 type: object
+              provisioningAttempts:
+                description: |-
+                  ProvisioningAttempts is how many Workflows CAPT has created to provision this machine. A
+                  Workflow that fails or times out is recreated until --max-provisioning-attempts is reached.
+                format: int32
+                type: integer
               ready:
                 description: Ready is true when the provider resource is ready.
                 type: boolean

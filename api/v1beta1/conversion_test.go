@@ -385,3 +385,24 @@ func TestReferencesAndVarsSurviveRoundTrip(t *testing.T) {
 		}
 	})
 }
+
+func TestProvisioningAttemptsSurviveRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	want := &infrav2.TinkerbellMachine{}
+	want.Status.ProvisioningAttempts = 2
+
+	spoke := &TinkerbellMachine{}
+	if err := ConvertMachineFromHub(spoke, want); err != nil {
+		t.Fatalf("ConvertMachineFromHub: %v", err)
+	}
+
+	got := &infrav2.TinkerbellMachine{}
+	if err := ConvertMachineToHub(spoke, got); err != nil {
+		t.Fatalf("ConvertMachineToHub: %v", err)
+	}
+
+	if got.Status.ProvisioningAttempts != 2 {
+		t.Errorf("provisioningAttempts lost in the round trip: got %d", got.Status.ProvisioningAttempts)
+	}
+}

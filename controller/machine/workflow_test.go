@@ -592,9 +592,10 @@ func Test_reconcile_follows_the_workflow_state(t *testing.T) {
 		"pending":     {state: tinkv2.StatePending},
 		"running":     {state: tinkv2.StateRunning},
 		"post":        {state: tinkv2.StatePost},
-		"failed":      {state: tinkv2.StateFailed, wantErr: errWorkflowFailed},
-		"timed_out":   {state: tinkv2.StateTimeout, wantErr: errWorkflowTimeout},
-		"succeeded":   {state: tinkv2.StateSuccess, wantReady: true},
+		// A failed attempt is recreated rather than reported as an error; see retry_test.go.
+		"failed":    {state: tinkv2.StateFailed},
+		"timed_out": {state: tinkv2.StateTimeout},
+		"succeeded": {state: tinkv2.StateSuccess, wantReady: true},
 	}
 
 	for name, tc := range cases {

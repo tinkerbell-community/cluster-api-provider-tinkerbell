@@ -95,6 +95,10 @@ type machineReconcileScope struct {
 
 	watchManager *tinkcluster.NamespaceWatchManager
 
+	// maxProvisioningAttempts bounds how many Workflows are created to provision the machine;
+	// zero means DefaultMaxProvisioningAttempts.
+	maxProvisioningAttempts int
+
 	// recorder, when set, receives the events recorded on the TinkerbellMachine; otherwise they
 	// go to Cluster API's global recorder, which the manager initializes.
 	recorder clientrecord.EventRecorder
@@ -194,6 +198,8 @@ func (scope *machineReconcileScope) ensureWorkflow(hw *tinkv2.Hardware) (*tinkv2
 			return nil, fmt.Errorf("failed to create workflow: %w", err)
 		}
 
+		scope.tinkerbellMachine.Status.ProvisioningAttempts++
+
 		return nil, &errRequeueRequested{}
 	case err != nil:
 		return nil, fmt.Errorf("failed to get workflow: %w", err)
@@ -279,10 +285,8 @@ func (scope *machineReconcileScope) reconcile(hw *tinkv2.Hardware) error { //nol
 
 	// The Workflow's state, as v1alpha1 status.state was. Zero means it has not started.
 	switch wf.Status.Metadata.Workflow.State {
-	case tinkv2.StateFailed:
-		return errWorkflowFailed
-	case tinkv2.StateTimeout:
-		return errWorkflowTimeout
+	case tinkv2.StateFailed, tinkv2.StateTimeout:
+		return scope.retryProvisioning(wf)
 	case tinkv2.StatePreparing, tinkv2.StatePending, tinkv2.StateRunning, tinkv2.StatePost:
 		return nil
 	case tinkv2.StateSuccess:

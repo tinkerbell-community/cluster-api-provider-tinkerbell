@@ -153,6 +153,7 @@ func ConvertMachineToHub(src *TinkerbellMachine, dst *infrav2.TinkerbellMachine)
 		dst.Spec.Vars = restored.Spec.Vars
 		dst.Spec.TemplateRef = restored.Spec.TemplateRef
 		dst.Spec.AddressFromPool = restored.Spec.AddressFromPool
+		dst.Status.ProvisioningAttempts = restored.Status.ProvisioningAttempts
 	}
 
 	return nil

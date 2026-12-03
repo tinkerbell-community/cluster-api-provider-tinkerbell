@@ -73,6 +73,10 @@ type TinkerbellMachineReconciler struct {
 	WatchManager     *tinkcluster.NamespaceWatchManager
 	Scheme           *runtime.Scheme
 	WatchFilterValue string
+
+	// MaxProvisioningAttempts is how many Workflows CAPT creates to provision a machine before it
+	// gives up. Zero means DefaultMaxProvisioningAttempts.
+	MaxProvisioningAttempts int
 }
 
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=tinkerbellmachines,verbs=get;list;watch;create;update;patch;delete
@@ -112,6 +116,8 @@ func (r *TinkerbellMachineReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		tinkerbellClient:   r.TinkerbellClient,
 		externalTinkerbell: r.ExternalTinkerbell,
 		watchManager:       r.WatchManager,
+
+		maxProvisioningAttempts: r.MaxProvisioningAttempts,
 	}
 
 	if err := r.Get(ctx, req.NamespacedName, scope.tinkerbellMachine); err != nil {

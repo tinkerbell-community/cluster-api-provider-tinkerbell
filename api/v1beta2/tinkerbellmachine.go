@@ -218,6 +218,11 @@ type TinkerbellMachineStatus struct {
 	// +optional
 	TargetNamespace string `json:"targetNamespace,omitempty"`
 
+	// ProvisioningAttempts is how many Workflows CAPT has created to provision this machine. A
+	// Workflow that fails or times out is recreated until --max-provisioning-attempts is reached.
+	// +optional
+	ProvisioningAttempts int32 `json:"provisioningAttempts,omitempty"`
+
 	// Conditions defines current service state of the TinkerbellMachine.
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
