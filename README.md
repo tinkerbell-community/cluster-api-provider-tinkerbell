@@ -33,6 +33,13 @@ A machine's template runs natively as `v1alpha2` Tasks when it converts, and oth
 
 Machines can take their address from a Cluster API IPAM pool. See [docs/IPAM.md](docs/IPAM.md).
 
+## Operations
+
+- [Machine lifecycle](docs/MACHINE-LIFECYCLE.md): conditions, retried provisioning, Hardware quarantine and metrics.
+- [Failure domains](docs/FAILURE-DOMAINS.md): spreading machines across racks or power circuits, and copying Hardware labels to Nodes.
+- [Remediation](docs/REMEDIATION.md): power cycling an unhealthy machine through its BMC before replacing it.
+- [Deprovisioning](docs/DEPROVISIONING.md): wiping Hardware when its machine is deleted.
+
 ## Kubernetes versions with published Images
 
 Pre-built images are pushed to the [GitHub Container Registry](https://github.com/orgs/tinkerbell/packages?repo_name=cluster-api-provider-tinkerbell). We currently publish images for [Ubuntu 18.04](https://github.com/tinkerbell/cluster-api-provider-tinkerbell/pkgs/container/cluster-api-provider-tinkerbell%2Fubuntu-1804) and [Ubuntu 20.04](https://github.com/tinkerbell/cluster-api-provider-tinkerbell/pkgs/container/cluster-api-provider-tinkerbell%2Fubuntu-2004).
