@@ -16,7 +16,8 @@ const WorkflowCountedAnnotation = "capt.tinkerbell.org/counted"
 
 // countOnce records on wf that its outcome was counted, and reports whether this call did. It
 // reports false when wf was counted before or is gone, removed after it was handled. A stale wf
-// fails with a conflict, and the reconcile is retried with fresh data.
+// fails with a conflict, and the reconcile is retried with fresh data. Any other failure, such as a
+// missing patch permission, is logged and skips the metric.
 func (scope *machineReconcileScope) countOnce(wf *tinkv2.Workflow) (bool, error) {
 	if _, counted := wf.GetAnnotations()[WorkflowCountedAnnotation]; counted {
 		return false, nil
@@ -39,8 +40,15 @@ func (scope *machineReconcileScope) countOnce(wf *tinkv2.Workflow) (bool, error)
 		return true, nil
 	case apierrors.IsNotFound(err):
 		return false, nil
-	default:
+	case apierrors.IsConflict(err):
 		return false, fmt.Errorf("marking Workflow %s/%s counted: %w", wf.Namespace, wf.Name, err)
+	default:
+		// Counting is a metric and not a gate: an external cluster may not grant patch on
+		// Workflows, and the lifecycle must go on without the sample.
+		scope.log.Error(err, "could not mark the Workflow counted, its outcome is not counted in the metrics",
+			"workflow", client.ObjectKeyFromObject(wf))
+
+		return false, nil
 	}
 }
 

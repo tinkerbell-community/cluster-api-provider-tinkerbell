@@ -35,6 +35,7 @@ import (
 	"sigs.k8s.io/cluster-api/util/conditions"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	infrastructurev1 "github.com/tinkerbell/cluster-api-provider-tinkerbell/api/v1beta2"
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller"
@@ -259,4 +260,28 @@ func TestWorkflowOutcomeIsMarkedCounted(t *testing.T) {
 			g.Expect(wf.Annotations).To(HaveKey(machine.WorkflowCountedAnnotation))
 		})
 	}
+}
+
+// A cluster that does not grant patch on Workflows cannot mark them counted; the failed Workflow is
+// recreated all the same.
+func TestFailedWorkflowIsRecreatedWithoutWorkflowPatch(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	fake, ok := failedProvisioning(t, 1, tinkv2.StateFailed, false).(client.WithWatch)
+	g.Expect(ok).To(BeTrue())
+
+	cl := interceptor.NewClient(fake, interceptor.Funcs{
+		Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			if _, isWorkflow := obj.(*tinkv2.Workflow); isWorkflow {
+				return apierrors.NewForbidden(tinkv2.GroupVersion.WithResource("workflows").GroupResource(), obj.GetName(), nil)
+			}
+
+			return c.Patch(ctx, obj, patch, opts...)
+		},
+	})
+
+	g.Expect(reconcileWithAttempts(cl, 3)).To(Succeed())
+	g.Expect(workflowExists(g, cl)).To(BeFalse(), "the failed Workflow is removed")
+	g.Expect(getTinkerbellMachine(g, cl).Status.ProvisioningAttempts).To(BeEquivalentTo(1))
 }

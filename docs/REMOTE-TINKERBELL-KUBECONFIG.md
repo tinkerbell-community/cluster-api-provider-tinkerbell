@@ -17,13 +17,15 @@ CAPT performs the following operations on Tinkerbell CRDs in the external cluste
 | `hardware` | `tinkerbell.org` | get, list, patch |
 | `templates` | `tinkerbell.org` | get, create, delete |
 | `tasks` | `tinkerbell.org` | get, list, watch, create, update, delete |
-| `workflows` | `tinkerbell.org` | get, list, watch, create, delete |
+| `workflows` | `tinkerbell.org` | get, list, watch, create, patch, delete |
 | `jobs` | `bmc.tinkerbell.org` | get, list, watch, create |
 
 `watch` is required on Workflow, Task and Job because CAPT runs an informer cache that
 reacts to changes on these objects in real time. Hardware is accessed via
 direct API calls (not cached), so `watch` is not needed. CAPT lists a machine's Tasks
 by label to remove them, and updates them when it recreates a machine's Workflow.
+
+The `patch` verb on Workflows marks a finished Workflow as counted in the `capt_*` outcome metrics; without it CAPT skips those metrics and carries on.
 
 > **Note:** Hardware `list` requires **cluster-wide** access (ClusterRole +
 > ClusterRoleBinding) because CAPT discovers available Hardware across all
@@ -99,7 +101,7 @@ rules:
   verbs: ["get", "list", "watch", "create", "update", "delete"]
 - apiGroups: ["tinkerbell.org"]
   resources: ["workflows"]
-  verbs: ["get", "list", "watch", "create", "delete"]
+  verbs: ["get", "list", "watch", "create", "patch", "delete"]
 - apiGroups: ["bmc.tinkerbell.org"]
   resources: ["jobs"]
   verbs: ["get", "list", "watch", "create"]
@@ -170,7 +172,7 @@ rules:
   verbs: ["get", "list", "watch", "create", "update", "delete"]
 - apiGroups: ["tinkerbell.org"]
   resources: ["workflows"]
-  verbs: ["get", "list", "watch", "create", "delete"]
+  verbs: ["get", "list", "watch", "create", "patch", "delete"]
 - apiGroups: ["bmc.tinkerbell.org"]
   resources: ["jobs"]
   verbs: ["get", "list", "watch", "create"]
@@ -209,7 +211,7 @@ rules:
   verbs: ["get", "list", "watch", "create", "update", "delete"]
 - apiGroups: ["tinkerbell.org"]
   resources: ["workflows"]
-  verbs: ["get", "list", "watch", "create", "delete"]
+  verbs: ["get", "list", "watch", "create", "patch", "delete"]
 - apiGroups: ["bmc.tinkerbell.org"]
   resources: ["jobs"]
   verbs: ["get", "list", "watch", "create"]
@@ -255,7 +257,7 @@ rules:
   verbs: ["get", "list", "watch", "create", "update", "delete"]
 - apiGroups: ["tinkerbell.org"]
   resources: ["workflows"]
-  verbs: ["get", "list", "watch", "create", "delete"]
+  verbs: ["get", "list", "watch", "create", "patch", "delete"]
 - apiGroups: ["bmc.tinkerbell.org"]
   resources: ["jobs"]
   verbs: ["get", "list", "watch", "create"]

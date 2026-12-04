@@ -1,6 +1,7 @@
 package machine //nolint:testpackage
 
 import (
+	"context"
 	"testing"
 
 	. "github.com/onsi/gomega" //nolint:revive // one day we will remove gomega
@@ -8,7 +9,9 @@ import (
 	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/metrics"
 )
@@ -75,6 +78,19 @@ func Test_countOnce(t *testing.T) {
 		g.Expect(counted).To(BeFalse())
 	})
 
+	t.Run("a Patch that is forbidden skips the metric without an error", func(t *testing.T) {
+		t.Parallel()
+		g := NewWithT(t)
+
+		scope := bmcTestScope(g)
+		wf := newWorkflow(g, scope)
+		forbidWorkflowPatch(scope)
+
+		counted, err := scope.countOnce(wf)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(counted).To(BeFalse())
+	})
+
 	t.Run("a Workflow already removed is not counted", func(t *testing.T) {
 		t.Parallel()
 		g := NewWithT(t)
@@ -121,6 +137,42 @@ func TestDeprovisionOutcomeIsCountedOnce(t *testing.T) { //nolint:paralleltest /
 			g.Expect(err).NotTo(HaveOccurred())
 
 			g.Expect(testutil.ToFloat64(metrics.Deprovisions.WithLabelValues(tc.result))).To(Equal(before + 1))
+		})
+	}
+}
+
+// forbidWorkflowPatch makes every Workflow Patch on scope's Tinkerbell client fail as an external
+// cluster without the patch verb does.
+func forbidWorkflowPatch(scope *machineReconcileScope) {
+	scope.tinkerbellClient = interceptor.NewClient(scope.tinkerbellClient.(client.WithWatch), interceptor.Funcs{ //nolint:forcetypeassert // the fake client is a WithWatch
+		Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			if _, ok := obj.(*tinkv2.Workflow); ok {
+				return apierrors.NewForbidden(schema.GroupResource{Group: "tinkerbell.org", Resource: "workflows"}, obj.GetName(), nil)
+			}
+
+			return c.Patch(ctx, obj, patch, opts...)
+		},
+	})
+}
+
+// Counting is a metric and not a gate: an external cluster that does not grant patch on Workflows
+// still has its deprovision finish.
+func TestDeprovisionOutcomeWithoutWorkflowPatch(t *testing.T) {
+	t.Parallel()
+
+	for name, state := range map[string]tinkv2.State{
+		"succeeded": tinkv2.StateSuccess,
+		"failed":    tinkv2.StateFailed,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := NewWithT(t)
+
+			scope := deprovisionScope(t, deprovisionCase{withWorkflow: true, workflowState: state})
+			forbidWorkflowPatch(scope)
+
+			g.Expect(scope.DeleteMachineWithDependencies()).To(MatchError(waitingForPowerOff()))
+			g.Expect(dpGet(g, scope, dpMachine+"-deprovision", &tinkv2.Workflow{})).To(BeFalse(), "the deprovision Workflow is removed")
 		})
 	}
 }
