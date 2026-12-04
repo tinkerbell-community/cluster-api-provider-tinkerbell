@@ -512,3 +512,28 @@ func TestRemediationSurvivesClusterctlMove(t *testing.T) {
 	g.Expect(f.mgmt.List(context.Background(), jobs)).To(Succeed())
 	g.Expect(jobs.Items).To(HaveLen(2), "a waiting machine is not power cycled again")
 }
+
+// A remediation moved while Escalated asks the owner again: the Machine's status, with the
+// condition that tells its MachineSet to replace it, does not survive the move, and the
+// MachineHealthCheck leaves a Machine with a remediation alone.
+func TestEscalatedRemediationAsksTheOwnerAgainAfterMove(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	f := newFixture(t, options{withoutBMC: true})
+	f.reconcile(g)
+	expectEscalated(g, f)
+
+	f.moveRemediation(g, "99999999-0000-0000-0000-000000000000")
+
+	// The move recreates the Machine without its status.
+	machine := &clusterv1.Machine{}
+	g.Expect(f.mgmt.Get(context.Background(), types.NamespacedName{Name: machineName, Namespace: ns}, machine)).To(Succeed())
+	machine.Status.Conditions = nil
+	machine.Status.Deprecated = nil
+	g.Expect(f.mgmt.Status().Update(context.Background(), machine)).To(Succeed())
+
+	f.reconcile(g)
+	expectEscalated(g, f)
+	g.Expect(f.remediation(g).Status.Message).NotTo(BeEmpty())
+}

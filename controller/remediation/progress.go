@@ -20,6 +20,7 @@ const ProgressAnnotation = "capt.tinkerbell.org/remediation-progress"
 type progress struct {
 	Key                    string       `json:"key"`
 	Phase                  string       `json:"phase,omitempty"`
+	Message                string       `json:"message,omitempty"`
 	RetryCount             int32        `json:"retryCount,omitempty"`
 	LastRemediated         *metav1.Time `json:"lastRemediated,omitempty"`
 	OutOfServiceTaintAdded bool         `json:"outOfServiceTaintAdded,omitempty"`
@@ -62,6 +63,7 @@ func restoreProgress(rem *infrastructurev1.TinkerbellRemediation) {
 	}
 
 	rem.Status.Phase = p.Phase
+	rem.Status.Message = p.Message
 	rem.Status.RetryCount = p.RetryCount
 	rem.Status.LastRemediated = p.LastRemediated
 	rem.Status.OutOfServiceTaintAdded = p.OutOfServiceTaintAdded
@@ -72,6 +74,7 @@ func recordProgress(rem *infrastructurev1.TinkerbellRemediation) {
 	raw, err := json.Marshal(progress{
 		Key:                    jobKey(rem),
 		Phase:                  rem.Status.Phase,
+		Message:                rem.Status.Message,
 		RetryCount:             rem.Status.RetryCount,
 		LastRemediated:         rem.Status.LastRemediated,
 		OutOfServiceTaintAdded: rem.Status.OutOfServiceTaintAdded,

@@ -147,7 +147,18 @@ func (r *Reconciler) reconcileNormal(ctx context.Context, rem *infrastructurev1.
 
 	switch rem.Status.Phase {
 	case infrastructurev1.RemediationPhaseEscalated:
-		return ctrl.Result{}, nil
+		// The Machine's status does not survive clusterctl move, and the MachineHealthCheck
+		// leaves a Machine with a remediation alone: ask the owner again if it lost the request.
+		if conditions.Has(m, clusterv1.MachineOwnerRemediatedCondition) {
+			return ctrl.Result{}, nil
+		}
+
+		message := rem.Status.Message
+		if message == "" {
+			message = "the remediation was escalated before it was moved"
+		}
+
+		return ctrl.Result{}, r.askOwnerToRemediate(ctx, m, message)
 	case infrastructurev1.RemediationPhaseWaiting:
 		return r.wait(ctx, rem, m)
 	default:
@@ -281,6 +292,22 @@ func (r *Reconciler) wait(ctx context.Context, rem *infrastructurev1.TinkerbellR
 // escalate hands the Machine back to its owner, a MachineSet or the control plane provider,
 // which replaces it with its own safety checks.
 func (r *Reconciler) escalate(ctx context.Context, rem *infrastructurev1.TinkerbellRemediation, m *clusterv1.Machine, message string) error {
+	if err := r.askOwnerToRemediate(ctx, m, message); err != nil {
+		return err
+	}
+
+	rem.Status.Phase = infrastructurev1.RemediationPhaseEscalated
+	rem.Status.Message = message
+
+	metrics.Remediations.WithLabelValues(metrics.ResultEscalated).Inc()
+	record.Warnf(rem, "Escalated", "Machine %s is handed to its owner for replacement: %s", m.Name, message)
+
+	return nil
+}
+
+// askOwnerToRemediate sets the condition that tells the owner of m to replace it. It is safe to
+// repeat.
+func (r *Reconciler) askOwnerToRemediate(ctx context.Context, m *clusterv1.Machine, message string) error {
 	helper, err := patch.NewHelper(m, r.Client)
 	if err != nil {
 		return fmt.Errorf("initializing the Machine patch helper: %w", err)
@@ -301,12 +328,6 @@ func (r *Reconciler) escalate(ctx context.Context, rem *infrastructurev1.Tinkerb
 	); err != nil {
 		return fmt.Errorf("asking the owner of Machine %s to remediate it: %w", m.Name, err)
 	}
-
-	rem.Status.Phase = infrastructurev1.RemediationPhaseEscalated
-	rem.Status.Message = message
-
-	metrics.Remediations.WithLabelValues(metrics.ResultEscalated).Inc()
-	record.Warnf(rem, "Escalated", "Machine %s is handed to its owner for replacement: %s", m.Name, message)
 
 	return nil
 }
