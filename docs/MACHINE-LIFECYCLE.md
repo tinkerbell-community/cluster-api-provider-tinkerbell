@@ -54,3 +54,6 @@ Served on the manager's metrics endpoint:
 | `capt_provisioning_duration_seconds` | histogram | from claiming the Hardware to the Workflow succeeding, retries included |
 | `capt_remediations_total{result}` | counter | [remediations](REMEDIATION.md) finished: `recovered`, `escalated` |
 | `capt_deprovisions_total{result}` | counter | [deprovisions](DEPROVISIONING.md): `succeeded`, `failed`, `skipped` |
+
+A Workflow's outcome is counted once: CAPT marks the Workflow `capt.tinkerbell.org/counted` when it counts
+it, so a reconcile that reads the machine or the Workflow from a stale cache does not count it again.

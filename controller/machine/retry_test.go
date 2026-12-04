@@ -233,3 +233,30 @@ func TestWorkflowThatFailedAfterItsActionsIsNotRetried(t *testing.T) {
 	g.Expect(provisioned.Reason).To(Equal(infrastructurev1.WorkflowFailedReason))
 	g.Expect(provisioned.Message).To(ContainSubstring("after its actions succeeded"))
 }
+
+// A Workflow whose outcome was counted is marked, so that a reconcile reading the machine from a
+// stale cache, before its condition says it was reported, does not count it again.
+func TestWorkflowOutcomeIsMarkedCounted(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		attempts    int32
+		state       tinkv2.State
+		provisioned bool
+	}{
+		"kept after the last attempt": {attempts: 3, state: tinkv2.StateFailed},
+		"succeeded":                   {attempts: 1, state: tinkv2.StateSuccess},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := NewWithT(t)
+
+			cl := failedProvisioning(t, tc.attempts, tc.state, tc.provisioned)
+			g.Expect(reconcileWithAttempts(cl, 3)).To(Succeed())
+
+			wf := &tinkv2.Workflow{}
+			g.Expect(cl.Get(context.Background(), types.NamespacedName{Name: tinkerbellMachineName, Namespace: clusterNamespace}, wf)).To(Succeed())
+			g.Expect(wf.Annotations).To(HaveKey(machine.WorkflowCountedAnnotation))
+		})
+	}
+}

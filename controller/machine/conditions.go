@@ -138,15 +138,22 @@ func (scope *machineReconcileScope) setProvisioned() {
 	scope.setCondition(infrastructurev1.ProvisionedCondition, metav1.ConditionTrue, infrastructurev1.ProvisionedReason, "")
 }
 
-// observeProvisioned counts a succeeded provisioning Workflow and observes how long it took
-// from the Hardware claim, which the HardwareSelected condition's transition time records.
-func (scope *machineReconcileScope) observeProvisioned() {
+// observeProvisioned counts the succeeded provisioning Workflow wf, once, and observes how long it
+// took from the Hardware claim, which the HardwareSelected condition's transition time records.
+func (scope *machineReconcileScope) observeProvisioned(wf *tinkv2.Workflow) error {
+	counted, err := scope.countOnce(wf)
+	if err != nil || !counted {
+		return err
+	}
+
 	metrics.Workflows.WithLabelValues(metrics.ResultSucceeded).Inc()
 
 	if selected := conditions.Get(scope.tinkerbellMachine, infrastructurev1.HardwareSelectedCondition); selected != nil &&
 		selected.Status == metav1.ConditionTrue && !selected.LastTransitionTime.IsZero() {
 		metrics.ProvisioningDuration.Observe(time.Since(selected.LastTransitionTime.Time).Seconds())
 	}
+
+	return nil
 }
 
 // setDeleting records the step deletion is at.

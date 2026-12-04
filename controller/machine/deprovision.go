@@ -116,7 +116,7 @@ func (scope *machineReconcileScope) reconcileDeprovision(hw *tinkv2.Hardware) (b
 	}
 
 	if !scope.ownsResource(wf) {
-		return scope.failDeprovision(hw, fmt.Sprintf("a Workflow named %s/%s exists and is not this machine's, so the deprovision cannot run",
+		return scope.failDeprovision(hw, nil, fmt.Sprintf("a Workflow named %s/%s exists and is not this machine's, so the deprovision cannot run",
 			wf.Namespace, wf.Name))
 	}
 
@@ -128,14 +128,18 @@ func (scope *machineReconcileScope) followDeprovision(hw *tinkv2.Hardware, wf *t
 	switch wf.Status.Metadata.Workflow.State {
 	case tinkv2.StateSuccess:
 		scope.eventf("DeprovisionSucceeded", "deprovision Workflow %s/%s succeeded on Hardware %s/%s", wf.Namespace, wf.Name, hw.Namespace, hw.Name)
-		metrics.Deprovisions.WithLabelValues(metrics.ResultSucceeded).Inc()
+
+		if err := scope.countDeprovision(wf, metrics.ResultSucceeded); err != nil {
+			return false, err
+		}
+
 		scope.recordDeprovision(deprovisionSucceeded)
 
 		return true, scope.removeDeprovisionWorkflow()
 	case tinkv2.StateFailed:
-		return scope.failDeprovision(hw, fmt.Sprintf("deprovision Workflow %s/%s failed: %s", wf.Namespace, wf.Name, workflowStatusMessage(wf)))
+		return scope.failDeprovision(hw, wf, fmt.Sprintf("deprovision Workflow %s/%s failed: %s", wf.Namespace, wf.Name, workflowStatusMessage(wf)))
 	case tinkv2.StateTimeout:
-		return scope.failDeprovision(hw, fmt.Sprintf("deprovision Workflow %s/%s timed out: %s", wf.Namespace, wf.Name, workflowStatusMessage(wf)))
+		return scope.failDeprovision(hw, wf, fmt.Sprintf("deprovision Workflow %s/%s timed out: %s", wf.Namespace, wf.Name, workflowStatusMessage(wf)))
 	default:
 		return scope.waitForDeprovision(hw, wf)
 	}
@@ -163,7 +167,7 @@ func (scope *machineReconcileScope) waitForDeprovision(hw *tinkv2.Hardware, wf *
 		return false, nil
 	}
 
-	return scope.failDeprovision(hw, fmt.Sprintf("deprovision Workflow %s/%s did not finish within %d seconds: %s",
+	return scope.failDeprovision(hw, wf, fmt.Sprintf("deprovision Workflow %s/%s did not finish within %d seconds: %s",
 		wf.Namespace, wf.Name, int(timeout.Seconds()), workflowStatusMessage(wf)))
 }
 
@@ -184,7 +188,7 @@ func (scope *machineReconcileScope) startDeprovision(hw *tinkv2.Hardware, d *inf
 	switch {
 	case errors.Is(err, ErrHardwareMissingDiskConfiguration), errors.Is(err, ErrTaskNotFound), errors.Is(err, ErrTaskConflict),
 		errors.Is(err, ErrTaskManagedByCAPT), errors.Is(err, ErrTemplatedCustombootConfig):
-		return scope.failDeprovision(hw, fmt.Sprintf("the deprovision Workflow cannot be created: %v", err))
+		return scope.failDeprovision(hw, nil, fmt.Sprintf("the deprovision Workflow cannot be created: %v", err))
 	case err != nil:
 		return false, fmt.Errorf("creating the deprovision Workflow: %w", err)
 	}
@@ -197,15 +201,18 @@ func (scope *machineReconcileScope) startDeprovision(hw *tinkv2.Hardware, d *inf
 }
 
 // failDeprovision quarantines hw, so that no machine selects it until an operator has looked at
-// it, and lets deletion go on.
-func (scope *machineReconcileScope) failDeprovision(hw *tinkv2.Hardware, message string) (bool, error) {
+// it, and lets deletion go on. wf is the machine's deprovision Workflow, or nil when there is none.
+func (scope *machineReconcileScope) failDeprovision(hw *tinkv2.Hardware, wf *tinkv2.Workflow, message string) (bool, error) {
 	if err := scope.patchHardwareAnnotations(hw, map[string]string{HardwareDeprovisionFailedAnnotation: message}); err != nil {
 		return false, fmt.Errorf("quarantining Hardware %s/%s: %w", hw.Namespace, hw.Name, err)
 	}
 
 	scope.warnf("DeprovisionFailed", "%s; Hardware %s/%s is not selected again until the %s annotation is removed",
 		message, hw.Namespace, hw.Name, HardwareDeprovisionFailedAnnotation)
-	metrics.Deprovisions.WithLabelValues(metrics.ResultFailed).Inc()
+	if err := scope.countDeprovision(wf, metrics.ResultFailed); err != nil {
+		return false, err
+	}
+
 	scope.recordDeprovision(deprovisionFailed)
 
 	return true, scope.removeDeprovisionWorkflow()

@@ -74,8 +74,11 @@ func (scope *machineReconcileScope) retryProvisioning(wf *tinkv2.Workflow, previ
 			fmt.Sprintf("all %d provisioning attempts failed; Workflow %s/%s %s and is kept for inspection: %s",
 				limit, wf.Namespace, wf.Name, outcome, detail))
 
+		if err := scope.countWorkflow(wf, result); err != nil {
+			return err
+		}
+
 		if previousReason != infrastructurev1.ProvisioningRetryLimitReachedReason {
-			metrics.Workflows.WithLabelValues(result).Inc()
 			scope.warnf(infrastructurev1.ProvisioningRetryLimitReachedReason,
 				"Workflow %s/%s %s on the last of %d attempts, giving up: %s", wf.Namespace, wf.Name, outcome, limit, detail)
 		}
@@ -88,8 +91,15 @@ func (scope *machineReconcileScope) retryProvisioning(wf *tinkv2.Workflow, previ
 	scope.warnf(reason, "Workflow %s/%s %s (attempt %d of %d), recreating it: %s",
 		wf.Namespace, wf.Name, outcome, attempts, limit, detail)
 
-	metrics.Workflows.WithLabelValues(result).Inc()
-	metrics.ProvisioningRetries.Inc()
+	counted, err := scope.countOnce(wf)
+	if err != nil {
+		return err
+	}
+
+	if counted {
+		metrics.Workflows.WithLabelValues(result).Inc()
+		metrics.ProvisioningRetries.Inc()
+	}
 
 	// The next attempt counts from here, also for a machine an earlier CAPT left uncounted.
 	scope.tinkerbellMachine.Status.ProvisioningAttempts = attempts
@@ -109,8 +119,11 @@ func (scope *machineReconcileScope) haltAfterActionsSucceeded(wf *tinkv2.Workflo
 			"may already be installed. Inspect the Workflow, then delete the Machine or mark the Hardware %s=true: %s",
 			wf.Namespace, wf.Name, HardwareProvisionedAnnotation, workflowStatusMessage(wf)))
 
+	if err := scope.countWorkflow(wf, metrics.ResultFailed); err != nil {
+		return err
+	}
+
 	if previousReason != infrastructurev1.WorkflowFailedReason {
-		metrics.Workflows.WithLabelValues(metrics.ResultFailed).Inc()
 		scope.warnf(infrastructurev1.WorkflowFailedReason,
 			"Workflow %s/%s failed after its actions succeeded; not retried, the machine may already be installed", wf.Namespace, wf.Name)
 	}

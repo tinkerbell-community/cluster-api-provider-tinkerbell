@@ -322,9 +322,7 @@ func (scope *machineReconcileScope) reconcile(hw *tinkv2.Hardware) error { //nol
 			return fmt.Errorf("failed to patch hardware: %w", err)
 		}
 
-		scope.observeProvisioned()
-
-		return nil
+		return scope.observeProvisioned(wf)
 	default:
 		return nil
 	}
