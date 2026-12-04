@@ -2,13 +2,19 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Discovery, revision 2. Revision 1's Tier 1 is built on unreleased branches; section 9 re-baselines and re-ranks. |
-| Revisions | 1: 2026-12-03, the inventory and ranking (sections 1–8). 2: 2026-12-03, progress, verified claims and a new ranking (section 9). |
+| Status | Discovery, revision 3. Everything that needs no hardware, release or owner decision is built on unreleased branches; section 10 says what is left. |
+| Revisions | 1: 2026-12-03, the inventory and ranking (sections 1–8). 2: 2026-12-03, progress, verified claims and a new ranking (section 9). 3: 2026-12-03, what was built after revision 2 (section 10). |
 | Date | 2026-12-03 |
 | Covers | Metal3: Cluster API Provider Metal3 (CAPM3), IP Address Manager (IPAM), Bare Metal Operator (BMO), Ironic Standalone Operator (IrSO), metal3-docs proposals. Ours: CAPT, the Tinkerbell fork (incl. Rufio, Smee, Tootles), CABPT, CACPPT, the runtime-extensions repo, the UniFi IPAM provider. |
 | Window | 2025-12-03 to 2026-12-03 ("the past year") |
 
 ## Summary
+
+**Revision 3 in brief.** Every item of revision 2's ranking that needs no hardware, release or owner decision
+is now built on unreleased branches: a `wipe` Action, a BMC reset operation in Rufio, safe `clusterctl move` for CAPT,
+the Workflow gate on `v1alpha2`, one Workflow at a time per Hardware, and a watch on BMC credentials, plus fixes for
+the known limits section 9.2 listed. What is left is the hardware test and the releases, for which there is a runbook,
+and several addresses per machine if the second network goes ahead. Section 10 has the detail and two new questions.
 
 **Revision 2 in brief.** Seven of the eight Cluster API gaps below, plus defects 1–6, are now built on unreleased
 branches; none has run on hardware, and the cluster still runs the versions from before. Checking what revision 1 left
@@ -696,3 +702,65 @@ From the deployment Terraform, read only. The configuration is not proof of what
 4. Is a second network wanted on the X570D4I-2T (its held-down 10 GbE port, the NAS VLAN)? That decides item 7.
 5. Is there a physical grouping (PDU against power strip, switch) worth expressing as failure domains?
 6. Revision 1's question 6 stands: upstream, or the forks only?
+
+## 10. After revision 2: what was built next
+
+Every item of section 9.5 that does not need hardware, a release or an owner decision is now built, on local
+branches. Nothing below is pushed, released or tried on hardware. A runbook for the hardware test and the
+releases is in [2026-12-03-metal3-parity-test-and-release.md](2026-12-03-metal3-parity-test-and-release.md).
+
+### 10.1 Built
+
+| 9.5 item | What was built | Where |
+| --- | --- | --- |
+| 2. `wipe` Action | A static Go Action: discards each disk named in `DEST_DISKS` and zeroes the first and last MiB of every partition and of the disk. It refuses, before writing anything, a disk that is mounted, used as swap, read-only, a partition, or held by device-mapper, LVM, md or crypt. `DRY_RUN` logs the plan. CAPT's deprovisioning doc shows it | actions `feat/wipe`; CAPT docs |
+| 3. BMC reset | Rufio Job operation `bmcReset: {type: Warm\|Cold}`. The operation completes only once a new connection reads the power state again | Tinkerbell `feat/rufio-bmc-reset` |
+| 4. `clusterctl move` | Owner references released while the Cluster is paused, behind `block-move` (10.2); remediation progress kept in an annotation; the remediation template CRD labelled for move | CAPT `feat/metal3-parity` |
+| 5. Gate on `v1alpha2` | The Workflow gate decodes `v1alpha2` Workflows and is registered for them; the `v1alpha1` path still works | runtime-extensions `feat/workflow-gate-v1alpha2` |
+| 6. One Workflow per Hardware | A Workflow waits, with condition `Queued`/`WaitingForWorkflow`, while an older unfinished Workflow uses the same Hardware, before its boot options can power cycle the machine. tink-server serves a Running Workflow first; enrollment skips busy Hardware | Tinkerbell `feat/workflow-fifo-per-hardware` |
+| 8. Secret watch | A changed BMC credentials Secret reconciles the Hardware, bmc Machines and Jobs that use it at once | Tinkerbell `feat/rufio-bmc-reset` |
+
+The known limits of section 9.2 that had a fix in code are fixed too:
+
+| Limit | Fix | Where |
+| --- | --- | --- |
+| Metrics double count | A Workflow's outcome is counted only when CAPT's optimistic-lock patch marking it `capt.tinkerbell.org/counted` lands | CAPT `feat/metal3-parity` |
+| `Healthy` keeps its last value | Unknown, with a message starting `BMCUnreachable`, when the BMC cannot be read; removed when inventory collection is off | Tinkerbell `feat/rufio-bmc-reset` |
+| Action retries | A distinct Kubernetes Job per attempt; containerd discards failed attempts that are retried | Tinkerbell `fix/agent-action-retries` |
+| Reboot Jobs not serialized | A BMC's Jobs run one at a time, oldest first; a waiting Job has condition `Queued` | Tinkerbell `feat/rufio-bmc-reset` |
+| AMT and TLS verification | Optional `intelAMT.pinnedCertSHA256`; a pinned AMT connection works with verification on | Tinkerbell `feat/rufio-bmc-reset` |
+| Stale docs | The runtime-extensions `architecture.md` names the hooks it registers; the UniFi README describes the API key | runtime-extensions, UniFi |
+
+### 10.2 What the work found
+
+- **`clusterctl move` waits only about two minutes** for `block-move` to go after it pauses the Cluster, then
+  fails. A provider cannot hold a move until a Workflow finishes. CAPT therefore keeps owner references in
+  normal operation, so a force-removed machine still has its objects garbage-collected, and drops them once
+  the Cluster is paused. Tinkerbell keeps running the Workflow, and the moved machine follows it by name.
+- **A MachineHealthCheck's remediation template would stay behind.** clusterctl moves an object only through
+  an owner chain to a Cluster, or with the `clusterctl.cluster.x-k8s.io/move` label on it or its CRD. The
+  template has no owner.
+- **The deployment's pivot already covers what CAPT cannot.** The `capi` Terraform provider pauses the
+  Cluster, lets in-flight Workflows finish, moves, then applies the IPAM pool and the Hardware again on the
+  new cluster, Hardware that CAPT installed carrying CAPT's `provisioned` marker.
+- **The Workflow gate still needs `v1alpha1` Hardware.** It checks the operating system metadata, which
+  exists only on `v1alpha1` Hardware: `v1alpha2` keeps it only in its conversion annotation. Once `v1alpha1`
+  stops being served, the gate and the image resolver both break. Since the Talos image now reaches Workflows
+  through the Hardware's user data (2026-11), the gate may no longer be needed at all.
+- **The Kubernetes agent runtime already deleted each attempt's Job.** The retry problem showed only when
+  that delete failed or timed out.
+
+### 10.3 What is left
+
+- **The hardware test and the releases** (9.5 item 1), by the runbook.
+- **Several addresses per machine** (9.5 item 7), only if the second network goes ahead.
+- **Not built, by decision:** BIOS settings and firmware, RAID and event subscriptions, desired power state, a
+  provisioning concurrency limit (9.5).
+- **Still unknown:** whether UniFi's duplicate fixed-IP check counts a disabled reservation; it needs the
+  controller.
+
+Questions for the owner, adding to 9.6:
+
+7. Is the Workflow gate still needed with `v1alpha2`, now that the image reaches Workflows through user data?
+   If it is, where should a `v1alpha2` Hardware carry its operating system: an annotation, or a new field?
+8. The AMT certificate pin also applies with `insecureTLS: true`. Is that the behaviour you want?
