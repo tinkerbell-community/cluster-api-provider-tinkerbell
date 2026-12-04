@@ -2,6 +2,7 @@ package machine_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -19,6 +20,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	infrastructurev1 "github.com/tinkerbell/cluster-api-provider-tinkerbell/api/v1beta2"
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller"
@@ -285,4 +287,78 @@ func Test_Machine_reconciliation_external_mode_does_not_block_move(t *testing.T)
 		g.Expect(got.Annotations).NotTo(HaveKey(clusterctlv1.BlockMoveAnnotation))
 		g.Expect(got.Annotations).NotTo(HaveKey(machine.OwnershipReleasedAnnotation))
 	})
+}
+
+// The owner references are dropped only after the machine records that they are released: if the
+// annotation patch after the drop fails and the Cluster is unpaused before the retry, the machine
+// still takes them back.
+var errInjected = errors.New("injected failure")
+
+func Test_Machine_reconciliation_records_the_release_before_dropping_owner_references(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	hardwareUUID := uuid.New().String()
+	tm := validTinkerbellMachine(tinkerbellMachineName, clusterNamespace, machineName, hardwareUUID)
+
+	job := &rufiov2.Job{ObjectMeta: metav1.ObjectMeta{
+		Name: tinkerbellMachineName + "-poweroff", Namespace: clusterNamespace,
+		Labels: map[string]string{
+			machine.LabelMachineName:      tinkerbellMachineName,
+			machine.LabelMachineNamespace: clusterNamespace,
+		},
+		OwnerReferences: []metav1.OwnerReference{{
+			APIVersion: infrastructurev1.GroupVersion.String(), Kind: "TinkerbellMachine",
+			Name: tinkerbellMachineName, UID: tm.UID, Controller: ptr.To(true), BlockOwnerDeletion: ptr.To(true),
+		}},
+	}}
+
+	base := moveTestClient(t,
+		tm,
+		validCluster(clusterName, clusterNamespace),
+		validTinkerbellCluster(clusterName, clusterNamespace),
+		validHardware(hardwareName, hardwareUUID, hardwareIP),
+		validMachine(machineName, clusterNamespace, clusterName),
+		validSecret(machineName, clusterNamespace),
+		job,
+	)
+
+	// Once a Job lost its owner reference, TinkerbellMachine patches fail until healed.
+	dropped, healed := false, false
+	failing := interceptor.NewClient(base.(client.WithWatch), interceptor.Funcs{ //nolint:forcetypeassert // the fake client is a WithWatch
+		Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			if _, ok := obj.(*infrastructurev1.TinkerbellMachine); ok && dropped && !healed {
+				return errInjected
+			}
+
+			err := cl.Patch(ctx, obj, patch, opts...)
+			if _, ok := obj.(*rufiov2.Job); ok && err == nil && len(ownerUIDs(obj)) == 0 {
+				dropped = true
+			}
+
+			return err //nolint:wrapcheck // test double
+		},
+	})
+
+	g.Expect(reconcileForMove(failing, false)).To(Succeed())
+	g.Expect(getMoveTestMachine(g, base).Annotations).To(HaveKey(clusterctlv1.BlockMoveAnnotation))
+
+	setClusterPaused(g, base, true)
+	g.Expect(reconcileForMove(failing, false)).NotTo(Succeed(), "the annotation patch after the drop fails")
+
+	got := &rufiov2.Job{}
+	g.Expect(base.Get(context.Background(), client.ObjectKeyFromObject(job), got)).To(Succeed())
+	g.Expect(ownerUIDs(got)).To(BeEmpty(), "the references were dropped")
+
+	// Unpaused before the retry.
+	healed = true
+	setClusterPaused(g, base, false)
+	g.Expect(reconcileForMove(failing, false)).To(Succeed())
+
+	g.Expect(base.Get(context.Background(), client.ObjectKeyFromObject(job), got)).To(Succeed())
+	g.Expect(ownerUIDs(got)).To(ConsistOf(tm.UID), "the machine took the Job back")
+
+	annotations := getMoveTestMachine(g, base).Annotations
+	g.Expect(annotations).To(HaveKey(clusterctlv1.BlockMoveAnnotation))
+	g.Expect(annotations).NotTo(HaveKey(machine.OwnershipReleasedAnnotation))
 }

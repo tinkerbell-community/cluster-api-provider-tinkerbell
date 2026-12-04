@@ -75,7 +75,7 @@ func (scope *machineReconcileScope) guardMove() error {
 }
 
 // releaseForMove readies the machine of a paused Cluster for clusterctl move: it drops the
-// machine's owner references from its Tinkerbell objects, then lifts the block-move annotation.
+// machine's owner references from its Tinkerbell objects, after recording that they are released, then lifts the block-move annotation.
 func (scope *machineReconcileScope) releaseForMove() error {
 	if _, blocked := scope.tinkerbellMachine.GetAnnotations()[clusterctlv1.BlockMoveAnnotation]; !blocked {
 		return nil
@@ -83,6 +83,12 @@ func (scope *machineReconcileScope) releaseForMove() error {
 
 	if scope.isExternal() {
 		return scope.patchMoveAnnotations(false, false)
+	}
+
+	// Record the release first: if dropping the references or the last patch fails and the Cluster
+	// is unpaused before the retry, guardMove sees the release and takes them back.
+	if err := scope.patchMoveAnnotations(true, true); err != nil {
+		return err
 	}
 
 	if err := scope.forEachMoveObject(scope.disown); err != nil {
