@@ -321,11 +321,18 @@ func (scope *machineReconcileScope) reconcile(hw *tinkv2.Hardware) error { //nol
 			Provisioned: new(true),
 		}
 
+		// Count first: once the Hardware is marked, the provisioned shortcut above never counts
+		// this Workflow, and a count that conflicted would lose its samples. A later failure to
+		// mark the Hardware retries without counting twice, thanks to the counted annotation.
+		if err := scope.observeProvisioned(wf); err != nil {
+			return err
+		}
+
 		if err := scope.patchHardwareAnnotations(hw, map[string]string{HardwareProvisionedAnnotation: annotationTrue}); err != nil {
 			return fmt.Errorf("failed to patch hardware: %w", err)
 		}
 
-		return scope.observeProvisioned(wf)
+		return nil
 	default:
 		return nil
 	}

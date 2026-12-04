@@ -18,6 +18,7 @@ package machine_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -285,3 +286,45 @@ func TestFailedWorkflowIsRecreatedWithoutWorkflowPatch(t *testing.T) {
 	g.Expect(workflowExists(g, cl)).To(BeFalse(), "the failed Workflow is removed")
 	g.Expect(getTinkerbellMachine(g, cl).Status.ProvisioningAttempts).To(BeEquivalentTo(1))
 }
+
+// Success is counted before the Hardware is marked provisioned: a count that conflicts is retried
+// before the provisioned shortcut would skip it, so its samples are not lost.
+func TestSuccessIsCountedBeforeHardwareIsProvisioned(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	fake, ok := failedProvisioning(t, 1, tinkv2.StateSuccess, false).(client.WithWatch)
+	g.Expect(ok).To(BeTrue())
+
+	conflicts := 1
+	cl := interceptor.NewClient(fake, interceptor.Funcs{
+		Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			if _, isWorkflow := obj.(*tinkv2.Workflow); isWorkflow && conflicts > 0 {
+				conflicts--
+
+				return apierrors.NewConflict(tinkv2.GroupVersion.WithResource("workflows").GroupResource(), obj.GetName(), errCounting)
+			}
+
+			return c.Patch(ctx, obj, patch, opts...)
+		},
+	})
+
+	hardwareProvisioned := func() bool {
+		hw := &tinkv2.Hardware{}
+		g.Expect(cl.Get(context.Background(), types.NamespacedName{Name: hardwareName, Namespace: clusterNamespace}, hw)).To(Succeed())
+
+		return hw.Annotations[machine.HardwareProvisionedAnnotation] == "true"
+	}
+
+	g.Expect(reconcileWithAttempts(cl, 3)).NotTo(Succeed(), "the conflict is retried")
+	g.Expect(hardwareProvisioned()).To(BeFalse(), "the Hardware is not marked while the outcome is uncounted")
+
+	g.Expect(reconcileWithAttempts(cl, 3)).To(Succeed())
+	g.Expect(hardwareProvisioned()).To(BeTrue())
+
+	wf := &tinkv2.Workflow{}
+	g.Expect(cl.Get(context.Background(), types.NamespacedName{Name: tinkerbellMachineName, Namespace: clusterNamespace}, wf)).To(Succeed())
+	g.Expect(wf.Annotations).To(HaveKey(machine.WorkflowCountedAnnotation))
+}
+
+var errCounting = errors.New("the Workflow changed")
