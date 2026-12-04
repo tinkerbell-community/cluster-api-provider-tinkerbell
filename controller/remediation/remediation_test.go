@@ -32,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	clusterctlv1 "sigs.k8s.io/cluster-api/cmd/clusterctl/api/v1alpha3"
 	"sigs.k8s.io/cluster-api/controllers/clustercache"
 	"sigs.k8s.io/cluster-api/util/conditions"
 	v1beta1conditions "sigs.k8s.io/cluster-api/util/conditions/deprecated/v1beta1"
@@ -70,6 +71,7 @@ type options struct {
 	retryLimit      int32
 	status          infrastructurev1.TinkerbellRemediationStatus
 	deleting        bool
+	deleteForMove   bool
 	nodeTainted     bool
 	machineDeleting bool
 	withoutCluster  bool
@@ -145,6 +147,10 @@ func newFixture(t *testing.T, o options) *fixture {
 			Type: infrastructurev1.RemediationTypeReboot, RetryLimit: limit, TimeoutSeconds: 600,
 		}},
 		Status: o.status,
+	}
+
+	if o.deleteForMove {
+		rem.Annotations = map[string]string{clusterctlv1.DeleteForMoveAnnotation: "true"}
 	}
 
 	if o.deleting {
@@ -536,4 +542,23 @@ func TestEscalatedRemediationAsksTheOwnerAgainAfterMove(t *testing.T) {
 	f.reconcile(g)
 	expectEscalated(g, f)
 	g.Expect(f.remediation(g).Status.Message).NotTo(BeEmpty())
+}
+
+// clusterctl move deletes the source remediation while its finalizer is still on, to remove it
+// afterwards. The moved remediation carries on with the fence, so the source does not lift it.
+func TestRemediationDeletedForMoveKeepsTheTaint(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	f := newFixture(t, options{deleting: true, deleteForMove: true, nodeTainted: true, status: infrastructurev1.TinkerbellRemediationStatus{
+		Phase:                  infrastructurev1.RemediationPhaseWaiting,
+		OutOfServiceTaintAdded: true,
+	}})
+
+	f.reconcile(g)
+
+	g.Expect(f.node(g).Spec.Taints).NotTo(BeEmpty(), "the fence stays for the moved remediation")
+
+	err := f.mgmt.Get(context.Background(), types.NamespacedName{Name: machineName, Namespace: ns}, &infrastructurev1.TinkerbellRemediation{})
+	g.Expect(apierrors.IsNotFound(err)).To(BeTrue(), "the finalizer is still removed")
 }

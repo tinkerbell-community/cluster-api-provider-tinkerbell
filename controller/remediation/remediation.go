@@ -37,6 +37,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
+	clusterctlv1 "sigs.k8s.io/cluster-api/cmd/clusterctl/api/v1alpha3"
 	"sigs.k8s.io/cluster-api/controllers/clustercache"
 	"sigs.k8s.io/cluster-api/util"
 	"sigs.k8s.io/cluster-api/util/annotations"
@@ -336,6 +337,14 @@ func (r *Reconciler) askOwnerToRemediate(ctx context.Context, m *clusterv1.Machi
 // runs on the Node, and lets the object go.
 func (r *Reconciler) reconcileDelete(ctx context.Context, rem *infrastructurev1.TinkerbellRemediation, m *clusterv1.Machine) error {
 	if !controllerutil.ContainsFinalizer(rem, infrastructurev1.RemediationFinalizer) {
+		return nil
+	}
+
+	// clusterctl move deletes the source object while its finalizer is on: the moved remediation
+	// carries on with the fence and the wait, so neither is undone or counted here.
+	if _, moving := rem.GetAnnotations()[clusterctlv1.DeleteForMoveAnnotation]; moving {
+		controllerutil.RemoveFinalizer(rem, infrastructurev1.RemediationFinalizer)
+
 		return nil
 	}
 
