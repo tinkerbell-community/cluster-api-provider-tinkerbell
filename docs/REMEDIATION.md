@@ -58,6 +58,8 @@ condition to `False`: its MachineSet or control plane provider then replaces it 
 template. The same happens at once when the Hardware has no BMC or the machine was never provisioned.
 
 `kubectl get tinkerbellremediations` shows the phase (`Running`, `Waiting`, `Escalated`) and the retries.
+A remediation keeps a copy of its progress in the `capt.tinkerbell.org/remediation-progress` annotation, so it
+carries on after `clusterctl move` (see [moving clusters](CLUSTERCTL-MOVE.md)).
 
 ## Control plane machines
 

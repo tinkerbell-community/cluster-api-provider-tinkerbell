@@ -168,7 +168,16 @@ func (r *TinkerbellMachineReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	if isPaused {
 		log.Info("TinkerbellMachine is paused, skipping reconciliation")
 
+		// clusterctl move pauses the Cluster first and waits for the block to lift.
+		if err := scope.releaseForMove(); err != nil {
+			return ctrl.Result{}, err
+		}
+
 		return ctrl.Result{}, nil
+	}
+
+	if err := scope.guardMove(); err != nil {
+		return ctrl.Result{}, err
 	}
 
 	// Validate the Machine is ready for full reconciliation.

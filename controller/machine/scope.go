@@ -258,7 +258,7 @@ func (scope *machineReconcileScope) Reconcile() error {
 
 func (scope *machineReconcileScope) reconcile(hw *tinkv2.Hardware) error { //nolint:cyclop // this is broken up as best as possible, at the moment.
 	// If the workflow has completed the TinkerbellMachine is ready.
-	if v, found := hw.GetAnnotations()[HardwareProvisionedAnnotation]; found && v == "true" {
+	if v, found := hw.GetAnnotations()[HardwareProvisionedAnnotation]; found && v == annotationTrue {
 		scope.log.Info("Marking TinkerbellMachine as Ready")
 		scope.setProvisioned()
 		scope.tinkerbellMachine.Status.Ready = true
@@ -318,7 +318,7 @@ func (scope *machineReconcileScope) reconcile(hw *tinkv2.Hardware) error { //nol
 			Provisioned: new(true),
 		}
 
-		if err := scope.patchHardwareAnnotations(hw, map[string]string{HardwareProvisionedAnnotation: "true"}); err != nil {
+		if err := scope.patchHardwareAnnotations(hw, map[string]string{HardwareProvisionedAnnotation: annotationTrue}); err != nil {
 			return fmt.Errorf("failed to patch hardware: %w", err)
 		}
 

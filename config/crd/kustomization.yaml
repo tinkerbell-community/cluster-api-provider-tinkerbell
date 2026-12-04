@@ -35,3 +35,4 @@ patches:
 - path: patches/cainjection_in_tinkerbellclusters.yaml
 - path: patches/cainjection_in_tinkerbellmachines.yaml
 - path: patches/cainjection_in_tinkerbellmachinetemplates.yaml
+- path: patches/move_in_tinkerbellremediationtemplates.yaml

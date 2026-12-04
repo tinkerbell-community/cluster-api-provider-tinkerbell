@@ -97,7 +97,7 @@ func (scope *machineReconcileScope) reconcileDeprovision(hw *tinkv2.Hardware) (b
 		return true, nil
 	}
 
-	if hw.Annotations[HardwareProvisionedAnnotation] != "true" {
+	if hw.Annotations[HardwareProvisionedAnnotation] != annotationTrue {
 		return scope.skipDeprovision(hw, "the machine was never provisioned")
 	}
 

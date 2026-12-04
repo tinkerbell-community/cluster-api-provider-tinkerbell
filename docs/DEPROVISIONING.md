@@ -33,6 +33,27 @@ spec:
                       done
 ```
 
+The `wipe` Action does the same without a shell or a package download, and refuses a disk that is mounted,
+used as swap, or held by device-mapper, LVM, md or crypt. It needs the disks named explicitly:
+
+```yaml
+      deprovision:
+        tasks:
+          - name: wipe
+            taskInline:
+              actions:
+                - name: wipe-disks
+                  image: quay.io/tinkerbell/actions/wipe:latest   # the fork publishes ghcr.io/tinkerbell-community/actions/wipe
+                  timeoutSeconds: 300
+                  env:
+                    DEST_DISKS: /dev/nvme0n1
+```
+
+It discards each disk and zeroes the first and last MiB (`ZERO_MIB`) of every partition and of the disk, which
+clears partition tables and file system, LVM, md and ZFS signatures. `DEST_DISKS` can be templated from the
+Hardware, for example `{{ (index .hardware.spec.storageDevices 0).name }}`; check that the Hardware lists the
+disks you mean to erase first.
+
 - The Tasks run as a Workflow named `<machine>-deprovision`, with the same boot options as provisioning
   Tasks, so the machine boots the installer environment again. The Hardware's user data is removed first.
 - Deletion waits for the Workflow, for at most `timeoutSeconds` (default 1800) from when CAPT created it,

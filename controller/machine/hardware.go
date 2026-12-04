@@ -39,6 +39,9 @@ const (
 	// HardwareProvisionedAnnotation signifies that the Hardware with this annotation has be provisioned by CAPT.
 	HardwareProvisionedAnnotation = "v1alpha1.tinkerbell.org/provisioned"
 
+	// annotationTrue is the value of an annotation that is set to say yes.
+	annotationTrue = "true"
+
 	// HardwareTemplateOverrideAnnotation can be used to override the default Template used for provisioning.
 	// It is deprecated; use HardwareTaskRefsAnnotation.
 	HardwareTemplateOverrideAnnotation = "hardware.tinkerbell.org/capt-template-override"

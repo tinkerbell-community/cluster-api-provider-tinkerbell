@@ -39,6 +39,7 @@ Machines can take their address from a Cluster API IPAM pool. See [docs/IPAM.md]
 - [Failure domains](docs/FAILURE-DOMAINS.md): spreading machines across racks or power circuits, and copying Hardware labels to Nodes.
 - [Remediation](docs/REMEDIATION.md): power cycling an unhealthy machine through its BMC before replacing it.
 - [Deprovisioning](docs/DEPROVISIONING.md): wiping Hardware when its machine is deleted.
+- [Moving clusters](docs/CLUSTERCTL-MOVE.md): what `clusterctl move` takes along, and how CAPT keeps it from deleting Workflows.
 
 ## Kubernetes versions with published Images
 

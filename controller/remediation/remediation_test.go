@@ -451,3 +451,64 @@ func TestMachineToRemediation(t *testing.T) {
 	g.Expect(reqs).To(HaveLen(1))
 	g.Expect(reqs[0].NamespacedName).To(Equal(types.NamespacedName{Name: machineName, Namespace: ns}))
 }
+
+// moveRemediation stands in for clusterctl move: it recreates the remediation with its metadata
+// and spec, under a new UID and without its status, which clusterctl never restores.
+func (f *fixture) moveRemediation(g Gomega, uid types.UID) {
+	ctx := context.Background()
+
+	old := f.remediation(g)
+	moved := &infrastructurev1.TinkerbellRemediation{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: old.Name, Namespace: old.Namespace, UID: uid,
+			Labels: old.Labels, Annotations: old.Annotations,
+			OwnerReferences: old.OwnerReferences, Finalizers: old.Finalizers,
+		},
+		Spec: old.Spec,
+	}
+
+	old.Finalizers = nil
+	g.Expect(f.mgmt.Update(ctx, old)).To(Succeed())
+	g.Expect(f.mgmt.Delete(ctx, old)).To(Succeed())
+	g.Expect(f.mgmt.Create(ctx, moved)).To(Succeed())
+}
+
+// A remediation moved by clusterctl move carries on where it was: it follows the same Jobs, still
+// removes the taint it added, and does not power cycle a waiting machine again.
+func TestRemediationSurvivesClusterctlMove(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	f := newFixture(t, options{retryLimit: 2})
+
+	// Moved after the power off, with the Node fenced and the power on under way.
+	f.reconcile(g)
+	f.completeJob(g, jobName(0, ""))
+	f.reconcile(g)
+	g.Expect(f.remediation(g).Status.OutOfServiceTaintAdded).To(BeTrue())
+
+	f.moveRemediation(g, "99999999-0000-0000-0000-000000000000")
+	f.completeJob(g, jobName(0, "-on"))
+	f.reconcile(g)
+
+	rem := f.remediation(g)
+	g.Expect(rem.Status.Phase).To(Equal(infrastructurev1.RemediationPhaseWaiting), "the moved remediation follows the same Jobs")
+	g.Expect(rem.Status.OutOfServiceTaintAdded).To(BeTrue(), "and still removes the taint it added")
+
+	jobs := &rufiov2.JobList{}
+	g.Expect(f.mgmt.List(context.Background(), jobs)).To(Succeed())
+	g.Expect(jobs.Items).To(HaveLen(2), "no power cycle starts over")
+
+	// Moved again while it waits: the wait goes on.
+	f.moveRemediation(g, "88888888-0000-0000-0000-000000000000")
+	res := f.reconcile(g)
+
+	rem = f.remediation(g)
+	g.Expect(rem.Status.Phase).To(Equal(infrastructurev1.RemediationPhaseWaiting))
+	g.Expect(rem.Status.LastRemediated).NotTo(BeNil())
+	g.Expect(rem.Status.LastRemediated.Time).To(BeTemporally("==", now()))
+	g.Expect(res.RequeueAfter).To(BeNumerically(">", 0))
+
+	g.Expect(f.mgmt.List(context.Background(), jobs)).To(Succeed())
+	g.Expect(jobs.Items).To(HaveLen(2), "a waiting machine is not power cycled again")
+}

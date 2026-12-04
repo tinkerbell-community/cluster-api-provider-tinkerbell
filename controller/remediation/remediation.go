@@ -110,7 +110,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (result ct
 		return ctrl.Result{}, fmt.Errorf("initializing patch helper: %w", err)
 	}
 
+	restoreProgress(rem)
+
 	defer func() {
+		recordProgress(rem)
+
 		if err := helper.Patch(ctx, rem); err != nil && !apierrors.IsNotFound(err) {
 			reterr = errors.Join(reterr, fmt.Errorf("patching TinkerbellRemediation: %w", err))
 		}
@@ -191,7 +195,7 @@ func (r *Reconciler) powerCycle(ctx context.Context, rem *infrastructurev1.Tinke
 	rem.Status.Phase = infrastructurev1.RemediationPhaseRunning
 	// Named after this remediation too: the MachineHealthCheck names every remediation of a
 	// Machine alike, and the Jobs of an earlier one stay as its record.
-	offName := fmt.Sprintf("%s-remediation-%s-%d", m.Name, uidPrefix(rem), rem.Status.RetryCount)
+	offName := fmt.Sprintf("%s-remediation-%s-%d", m.Name, jobKey(rem), rem.Status.RetryCount)
 	onName := offName + "-on"
 
 	if res, done, err := r.runStep(ctx, rem, m, target, offName, rufiov2.PowerActionHardOff, "powering the machine off"); !done || err != nil {

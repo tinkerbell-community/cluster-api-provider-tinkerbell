@@ -59,4 +59,9 @@ The `Paused` condition will update to `status: "False"` with `reason: NotPaused`
 - Provider reconciliation and status progression on `TinkerbellCluster` and `TinkerbellMachine`
 - Deletion reconciliation (finalizer removal is deferred until unpaused)
 
+When Tinkerbell runs in the machine's own namespace, pausing also drops the `TinkerbellMachine`'s owner
+references from its Workflows, Tasks, Template and bmc Jobs, and removes the
+`clusterctl.cluster.x-k8s.io/block-move` annotation; unpausing restores both. This is what makes
+`clusterctl move` safe; see [moving clusters](CLUSTERCTL-MOVE.md).
+
 Note: The `Paused` condition itself is always written and updated, even while paused. Only provider-specific reconciliation and status progression are deferred.
