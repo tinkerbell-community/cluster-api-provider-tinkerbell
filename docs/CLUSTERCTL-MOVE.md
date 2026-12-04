@@ -36,9 +36,11 @@ CAPT follows the clusterctl provider contract to prevent that:
 1. While it reconciles a machine in this mode, CAPT keeps the annotation
    `clusterctl.cluster.x-k8s.io/block-move` on the `TinkerbellMachine`.
 2. `clusterctl move` pauses the `Cluster` and waits for every `block-move` annotation to go.
-3. When the `Cluster` (or the machine) is paused, CAPT removes its owner references from the machine's
-   Workflows, Tasks, Template and bmc Jobs, marks the machine with `capt.tinkerbell.org/ownership-released`,
-   and removes `block-move`. The labels stay, so nothing loses track of the objects.
+3. When the `Cluster` (or the machine) is paused, CAPT marks the machine with
+   `capt.tinkerbell.org/ownership-released`, removes its owner references from the machine's Workflows,
+   Tasks, Template and bmc Jobs, and only then removes `block-move`. It lists those objects straight from the
+   API server, not from its cache, so one created just before the pause is not missed. The labels stay, so
+   nothing loses track of the objects.
 4. If the `Cluster` is unpaused without a move, CAPT owns the objects again and sets `block-move` again.
 
 `clusterctl move` waits about two minutes for the annotations to go. If it gives up, check that the CAPT
@@ -59,6 +61,13 @@ count, when the machine was last powered on, whether it tainted the Node, and th
 with). The moved remediation restores its status from it and carries on: it follows the same Jobs, removes the
 taint it added, and does not power cycle a machine it is already waiting on. A new remediation that the
 MachineHealthCheck creates for a later failure has no such annotation and starts afresh.
+
+A remediation that had already given up on power cycling and asked the MachineSet to replace the Machine asks
+again after the move, because the Machine's `OwnerRemediated` condition is status and does not move.
+
+clusterctl deletes the source remediation before it removes the remediation's finalizer, so the source CAPT
+sees the deletion. Because the object carries `clusterctl.cluster.x-k8s.io/delete-for-move`, CAPT only
+removes its finalizer and leaves the Node's `out-of-service` taint to the moved remediation.
 
 ## After the move
 
