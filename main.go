@@ -214,6 +214,7 @@ func (c *config) setupReconcilers(ctx context.Context, log logr.Logger, rs *runt
 	if err := (&machine.TinkerbellMachineReconciler{
 		Client:             mgr.GetClient(),
 		TinkerbellClient:   result.Client,
+		APIReader:          mgr.GetAPIReader(),
 		ExternalTinkerbell: result.External,
 		WatchManager:       result.WatchManager,
 		Scheme:             rs,

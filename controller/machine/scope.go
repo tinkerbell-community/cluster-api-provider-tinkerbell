@@ -92,6 +92,9 @@ type machineReconcileScope struct {
 	tinkerbellClient   client.Client
 	externalTinkerbell bool // true when tinkerbellClient targets an external cluster
 
+	// apiReader reads uncached; nil means tinkerbellClient.
+	apiReader client.Reader
+
 	// reservedAddress is the IPAM address applied to the Hardware during this reconcile, found
 	// by MAC rather than position. Nil when no pool is configured.
 	reservedAddress *hardwareAddress

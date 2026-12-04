@@ -362,3 +362,54 @@ func Test_Machine_reconciliation_records_the_release_before_dropping_owner_refer
 	g.Expect(annotations).To(HaveKey(clusterctlv1.BlockMoveAnnotation))
 	g.Expect(annotations).NotTo(HaveKey(machine.OwnershipReleasedAnnotation))
 }
+
+// The objects a move must release are listed without the cache: a Workflow created in the
+// reconcile just before the pause may not be cached yet, and would be garbage collected with the
+// machine clusterctl move deletes. Here the cached client does not see the Workflow's labels.
+func Test_Machine_reconciliation_lists_move_objects_through_the_API_reader(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	hardwareUUID := uuid.New().String()
+	tm := validTinkerbellMachine(tinkerbellMachineName, clusterNamespace, machineName, hardwareUUID)
+
+	newWorkflow := func(labels map[string]string) *tinkv2.Workflow {
+		return &tinkv2.Workflow{ObjectMeta: metav1.ObjectMeta{
+			Name: "fresh", Namespace: clusterNamespace, Labels: labels,
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: infrastructurev1.GroupVersion.String(), Kind: "TinkerbellMachine",
+				Name: tinkerbellMachineName, UID: tm.UID, Controller: ptr.To(true),
+			}},
+		}}
+	}
+
+	cached := moveTestClient(t,
+		tm,
+		validCluster(clusterName, clusterNamespace),
+		validTinkerbellCluster(clusterName, clusterNamespace),
+		validHardware(hardwareName, hardwareUUID, hardwareIP),
+		validMachine(machineName, clusterNamespace, clusterName),
+		validSecret(machineName, clusterNamespace),
+		newWorkflow(nil), // the stale cache: no labels yet
+	)
+	reader := moveTestClient(t, newWorkflow(map[string]string{
+		machine.LabelMachineName:      tinkerbellMachineName,
+		machine.LabelMachineNamespace: clusterNamespace,
+	}))
+
+	r := &machine.TinkerbellMachineReconciler{Client: cached, TinkerbellClient: cached, APIReader: reader, Scheme: cached.Scheme()}
+	reconcile := func() {
+		_, err := r.Reconcile(context.Background(), ctrl.Request{
+			NamespacedName: types.NamespacedName{Name: tinkerbellMachineName, Namespace: clusterNamespace},
+		})
+		g.Expect(err).NotTo(HaveOccurred())
+	}
+
+	reconcile()
+	setClusterPaused(g, cached, true)
+	reconcile()
+
+	got := &tinkv2.Workflow{}
+	g.Expect(cached.Get(context.Background(), types.NamespacedName{Name: "fresh", Namespace: clusterNamespace}, got)).To(Succeed())
+	g.Expect(ownerUIDs(got)).To(BeEmpty(), "the Workflow only the API reader sees is released")
+}

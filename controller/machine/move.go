@@ -167,6 +167,16 @@ func (scope *machineReconcileScope) forEachMoveObject(fn func(client.Object) err
 	return nil
 }
 
+// uncachedReader reads Tinkerbell objects for a move: a Workflow, Task or Job created just before
+// the pause may not be in the cache yet, and would keep its owner reference.
+func (scope *machineReconcileScope) uncachedReader() client.Reader {
+	if scope.apiReader != nil {
+		return scope.apiReader
+	}
+
+	return scope.tinkerbellClient
+}
+
 // labelledObjects lists the Workflows, Tasks and bmc Jobs labelled for the machine in its own
 // namespace.
 func (scope *machineReconcileScope) labelledObjects() ([]client.Object, error) {
@@ -175,7 +185,7 @@ func (scope *machineReconcileScope) labelledObjects() ([]client.Object, error) {
 	jobs := &rufiov2.JobList{}
 
 	for _, list := range []client.ObjectList{workflows, tasks, jobs} {
-		if err := scope.tinkerbellClient.List(scope.ctx, list,
+		if err := scope.uncachedReader().List(scope.ctx, list,
 			client.InNamespace(scope.tinkerbellMachine.Namespace),
 			client.MatchingLabels{
 				LabelMachineName:      scope.tinkerbellMachine.Name,
@@ -207,7 +217,7 @@ func (scope *machineReconcileScope) labelledObjects() ([]client.Object, error) {
 func (scope *machineReconcileScope) ownTemplate() (*tinkv1.Template, error) {
 	template := &tinkv1.Template{}
 
-	err := scope.tinkerbellClient.Get(scope.ctx,
+	err := scope.uncachedReader().Get(scope.ctx,
 		types.NamespacedName{Namespace: scope.tinkerbellMachine.Namespace, Name: scope.tinkerbellMachine.Name}, template)
 
 	switch {

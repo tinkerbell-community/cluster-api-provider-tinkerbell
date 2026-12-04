@@ -69,6 +69,9 @@ type TinkerbellMachineReconciler struct {
 	TinkerbellClient client.Client
 	// ExternalTinkerbell indicates whether TinkerbellClient targets an external Tinkerbell cluster.
 	ExternalTinkerbell bool
+	// APIReader reads Tinkerbell objects without the cache, for the objects clusterctl move must
+	// not miss. Nil falls back to TinkerbellClient. Only used in local mode.
+	APIReader client.Reader
 	// WatchManager handles JIT per-namespace watches for Workflow, Task and Job objects
 	// on the external Tinkerbell cluster. Nil in local mode.
 	WatchManager     *tinkcluster.NamespaceWatchManager
@@ -119,6 +122,7 @@ func (r *TinkerbellMachineReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		client:             r.Client,
 		scheme:             r.Scheme,
 		tinkerbellClient:   r.TinkerbellClient,
+		apiReader:          r.APIReader,
 		externalTinkerbell: r.ExternalTinkerbell,
 		watchManager:       r.WatchManager,
 
