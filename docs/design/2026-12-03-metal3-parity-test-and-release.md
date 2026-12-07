@@ -15,7 +15,7 @@ on it.
 | Repository | Branch | What | Suggested release |
 | --- | --- | --- | --- |
 | Tinkerbell fork | `v1alpha2-migration` (pushed) | Reboot annotation, Hardware `Healthy`, BMC TLS verification, Action retries, zero timeout, NoCloud network-config | with the branches below |
-| Tinkerbell fork | `feat/rufio-bmc-reset` | Rufio `bmcReset` Job operation; Secret watch; one Job at a time per BMC (`Queued`); `Healthy` Unknown when the BMC cannot be read; Intel AMT `pinnedCertSHA256` | merge into `v1alpha2-migration` |
+| Tinkerbell fork | `feat/rufio-metal3-parity` | Secret watch; one Job at a time per BMC (`Queued`); `Healthy` Unknown when the BMC cannot be read; Intel AMT `pinnedCertSHA256` | merge into `v1alpha2-migration` |
 | Tinkerbell fork | `fix/agent-action-retries` | Retried Actions: a distinct Kubernetes Job per attempt; containerd discards failed attempts | merge into `v1alpha2-migration` |
 | Tinkerbell fork | `feat/workflow-fifo-per-hardware` | One Workflow at a time per Hardware (`Queued` condition); Running served first; enrollment skips busy Hardware | merge into `v1alpha2-migration` |
 | | | | Tinkerbell `v0.29.0`, api `v0.29.0` (API additions) |
@@ -50,25 +50,24 @@ AMT NUC and the X570D4I-2T with OpenBMC. Run every step on a worker whose data y
 | # | Test | How | Expect |
 | --- | --- | --- | --- |
 | 1 | Reboot annotation | `kubectl annotate hardware <hw> bmc.tinkerbell.org/reboot=$(date +%s)` | Exactly one Job; the machine power cycles; the annotation is handled once |
-| 2 | BMC reset | A Job with `bmcReset: {type: Warm}` on the OpenBMC board and on one Redfish endpoint | The Job completes only after the BMC went down and answers again (or after 2 minutes if it never went down); a later operation in the same Job runs after it |
-| 3 | Job queue | Annotate for a reboot while a power-off Job runs | The second Job has `Queued=True` naming the first, then runs |
-| 4 | `Healthy` | Unplug a NanoKVM's network for a minute | `Healthy` turns Unknown with a message starting `BMCUnreachable`, then returns |
-| 5 | Remediation | Point the worker MachineHealthCheck's `remediation.templateRef` at a `TinkerbellRemediationTemplate` (`retryLimit: 1`, short `timeoutSeconds`); make the Node NotReady for longer than the check's timeout, e.g. stop its kubelet with `talosctl service kubelet stop` | Power off Job, `out-of-service` taint, power on Job; the MachineHealthCheck deletes the remediation once the Node is Ready; the taint goes |
-| 6 | Escalation | As 5, but keep the node broken | After the retry, `OwnerRemediated=False`; the MachineSet replaces the Machine |
-| 7 | Deprovision, dry run | `spec.deprovision` with the `wipe` Action and `DRY_RUN: "true"`; scale the MachineDeployment down by one. By-id paths in `DEST_DISKS` need the Task to mount the host `/dev` | `<machine>-deprovision` Workflow runs; the log lists the regions it would zero; the power-off Job follows |
-| 8 | Deprovision, real | As 7 without `DRY_RUN`, `DEST_DISKS` naming the install disk explicitly | The disk has no partition table afterwards; the Hardware is released |
-| 9 | Forced failure | A machine whose install Task uses a nonexistent image | Attempts 1–3, each re-imaging; then `ProvisioningRetryLimitReached`, the last Workflow kept |
-| 10 | One Workflow per Hardware | Create a second Workflow for a Hardware while one runs | The second shows `Queued` and starts after the first ends |
-| 11 | Action retries | A Task whose Action fails once (`retries: 1`) | The second attempt runs in a new Kubernetes Job or container; the first is cleaned up |
+| 2 | Job queue | Annotate for a reboot while a power-off Job runs | The second Job has `Queued=True` naming the first, then runs |
+| 3 | `Healthy` | Unplug a NanoKVM's network for a minute | `Healthy` turns Unknown with a message starting `BMCUnreachable`, then returns |
+| 4 | Remediation | Point the worker MachineHealthCheck's `remediation.templateRef` at a `TinkerbellRemediationTemplate` (`retryLimit: 1`, short `timeoutSeconds`); make the Node NotReady for longer than the check's timeout, e.g. stop its kubelet with `talosctl service kubelet stop` | Power off Job, `out-of-service` taint, power on Job; the MachineHealthCheck deletes the remediation once the Node is Ready; the taint goes |
+| 5 | Escalation | As 4, but keep the node broken | After the retry, `OwnerRemediated=False`; the MachineSet replaces the Machine |
+| 6 | Deprovision, dry run | `spec.deprovision` with the `wipe` Action and `DRY_RUN: "true"`; scale the MachineDeployment down by one. By-id paths in `DEST_DISKS` need the Task to mount the host `/dev` | `<machine>-deprovision` Workflow runs; the log lists the regions it would zero; the power-off Job follows |
+| 7 | Deprovision, real | As 6 without `DRY_RUN`, `DEST_DISKS` naming the install disk explicitly | The disk has no partition table afterwards; the Hardware is released |
+| 8 | Forced failure | A machine whose install Task uses a nonexistent image | Attempts 1–3, each re-imaging; then `ProvisioningRetryLimitReached`, the last Workflow kept |
+| 9 | One Workflow per Hardware | Create a second Workflow for a Hardware while one runs | The second shows `Queued` and starts after the first ends |
+| 10 | Action retries | A Task whose Action fails once (`retries: 1`) | The second attempt runs in a new Kubernetes Job or container; the first is cleaned up |
 
-Steps 5 and 6 replace a worker; keep `maxInFlight: 1`. Do not run them on control plane machines: their
+Steps 4 and 5 replace a worker; keep `maxInFlight: 1`. Do not run them on control plane machines: their
 MachineHealthCheck never remediates, by design (revision 2, 9.4).
 
 ## 4. After the tests
 
-- Point the worker MachineHealthChecks at the `TinkerbellRemediationTemplate` for good, if steps 5 and 6
+- Point the worker MachineHealthChecks at the `TinkerbellRemediationTemplate` for good, if steps 4 and 5
   behaved.
-- Add the `wipe` deprovision Task to the worker templates, if step 8 behaved, with `DEST_DISKS` explicit.
+- Add the `wipe` deprovision Task to the worker templates, if step 7 behaved, with `DEST_DISKS` explicit.
 - Record anything that differed from the table in the discovery document's section 9.
 
 ## 5. What stays untested even after this

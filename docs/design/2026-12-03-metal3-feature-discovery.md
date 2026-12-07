@@ -11,9 +11,10 @@
 ## Summary
 
 **Revision 3 in brief.** Every item of revision 2's ranking that needs no hardware, release or owner decision
-is now built on unreleased branches: a `wipe` Action, a BMC reset operation in Rufio, safe `clusterctl move` for CAPT,
-the Workflow gate on `v1alpha2`, one Workflow at a time per Hardware, and a watch on BMC credentials, plus fixes for
-the known limits section 9.2 listed. What is left is the hardware test and the releases, for which there is a runbook,
+is now built on unreleased branches: a `wipe` Action, safe `clusterctl move` for CAPT, the Workflow gate on
+`v1alpha2`, one Workflow at a time per Hardware, and a watch on BMC credentials, plus fixes for the known limits
+section 9.2 listed. A BMC reset operation was built and then dropped, because upstream's `v1alpha2` has none and the
+fork keeps to upstream's operations. What is left is the hardware test and the releases, for which there is a runbook,
 and several addresses per machine if the second network goes ahead. Section 10 has the detail and two new questions.
 
 **Revision 2 in brief.** Seven of the eight Cluster API gaps below, plus defects 1–6, are now built on unreleased
@@ -714,21 +715,21 @@ releases is in [2026-12-03-metal3-parity-test-and-release.md](2026-12-03-metal3-
 | 9.5 item | What was built | Where |
 | --- | --- | --- |
 | 2. `wipe` Action | A static Go Action: discards each disk named in `DEST_DISKS` and zeroes the first and last MiB of every partition and of the disk. Before writing anything it opens every disk and partition exclusively, so the kernel refuses one that is in use anywhere on the host, and it also refuses a disk that is read-only, a partition, or held by device-mapper, LVM, md or crypt. `DRY_RUN` runs the checks and logs the plan. CAPT's deprovisioning doc shows it | actions `feat/wipe`; CAPT docs |
-| 3. BMC reset | Rufio Job operation `bmcReset: {type: Warm\|Cold}`. The operation completes only once the BMC was seen down and a new connection reads the power state again, or after 2 minutes for a BMC never seen down | Tinkerbell `feat/rufio-bmc-reset` |
+| 3. BMC reset | Built, then dropped on 2026-12-07: upstream's `v1alpha2` bmc `Operation` has no BMC reset (its `power` values all act on the host), and the fork keeps to upstream's operations. A misbehaving BMC is still recovered at its PDU outlet | none |
 | 4. `clusterctl move` | Owner references released while the Cluster is paused, behind `block-move` (10.2); remediation progress kept in an annotation; the remediation template CRD labelled for move | CAPT `feat/metal3-parity` |
 | 5. Gate on `v1alpha2` | The Workflow gate decodes `v1alpha2` Workflows and is registered for them; the `v1alpha1` path still works | runtime-extensions `feat/workflow-gate-v1alpha2` |
 | 6. One Workflow per Hardware | A Workflow waits, with condition `Queued`/`WaitingForWorkflow`, while an older unfinished Workflow uses the same Hardware, before its boot options can power cycle the machine. A Workflow that has started always holds its Hardware; one that cannot render does not. tink-server serves a Running Workflow first; enrollment skips busy Hardware | Tinkerbell `feat/workflow-fifo-per-hardware` |
-| 8. Secret watch | A changed BMC credentials Secret reconciles the Hardware, bmc Machines and Jobs that use it at once | Tinkerbell `feat/rufio-bmc-reset` |
+| 8. Secret watch | A changed BMC credentials Secret reconciles the Hardware, bmc Machines and Jobs that use it at once | Tinkerbell `feat/rufio-metal3-parity` |
 
 The known limits of section 9.2 that had a fix in code are fixed too:
 
 | Limit | Fix | Where |
 | --- | --- | --- |
 | Metrics double count | A Workflow's outcome is counted only when CAPT's optimistic-lock patch marking it `capt.tinkerbell.org/counted` lands; without `patch` on Workflows the metric is skipped and nothing else stops | CAPT `feat/metal3-parity` |
-| `Healthy` keeps its last value | Unknown, with a message starting `BMCUnreachable`, when the BMC cannot be read; removed when inventory collection is off | Tinkerbell `feat/rufio-bmc-reset` |
+| `Healthy` keeps its last value | Unknown, with a message starting `BMCUnreachable`, when the BMC cannot be read; removed when inventory collection is off | Tinkerbell `feat/rufio-metal3-parity` |
 | Action retries | A distinct Kubernetes Job per attempt; containerd discards failed attempts that are retried | Tinkerbell `fix/agent-action-retries` |
-| Reboot Jobs not serialized | A BMC's Jobs run one at a time, oldest first; a waiting Job has condition `Queued` | Tinkerbell `feat/rufio-bmc-reset` |
-| AMT and TLS verification | Optional `intelAMT.pinnedCertSHA256`, which requires `hostScheme: https`; a pinned AMT connection works with verification on | Tinkerbell `feat/rufio-bmc-reset` |
+| Reboot Jobs not serialized | A BMC's Jobs run one at a time, oldest first; a waiting Job has condition `Queued` | Tinkerbell `feat/rufio-metal3-parity` |
+| AMT and TLS verification | Optional `intelAMT.pinnedCertSHA256`, which requires `hostScheme: https`; a pinned AMT connection works with verification on | Tinkerbell `feat/rufio-metal3-parity` |
 | Stale docs | The runtime-extensions `architecture.md` names the hooks it registers; the UniFi README describes the API key | runtime-extensions, UniFi |
 
 ### 10.2 What the work found
@@ -757,12 +758,12 @@ The known limits of section 9.2 that had a fix in code are fixed too:
 ### 10.3 Review
 
 Two independent reviews read every branch of this section. They found no critical bug and ten important ones,
-all fixed with a failing test first:
+all fixed with a failing test first. One of them, in the BMC reset's completion check, went away with the
+operation:
 
 - `wipe` trusted the container's own mount table, which misses host mounts and btrfs or ZFS: now the exclusive
   opens above.
 - An AMT pin over plain `http` sent commands unencrypted: now the pin requires `https`.
-- A BMC reset counted as done while the BMC still answered before going down: now it must be seen down.
 - A started Rufio Job whose connection never resolved blocked its BMC's queue for good: now it fails after the
   operation timeout.
 - An agent restarted during attempt 2 or later left that attempt's Job running beside a new one: now it adopts it.
@@ -774,8 +775,7 @@ all fixed with a failing test first:
 Smaller fixes went in with them: the order in which CAPT records and releases ownership, listing the objects to
 release without the cache, counting a success before marking the Hardware, a cap on `ZERO_MIB`, and the README's
 note that by-id disk paths need the host's `/dev` in the container. Left as they are, all unlikely on this fleet:
-two Jobs in different namespaces created in the same second are not ordered; a transport error after a BMC
-accepted a reset still sends the second spelling; containerd keeps no artifacts when an inner deadline ends the
+two Jobs in different namespaces created in the same second are not ordered; containerd keeps no artifacts when an inner deadline ends the
 retries; `wipe` refuses `/dev/mapper` and md devices only through their holders; the gate chart states no minimum
 Tinkerbell version; enrollment ignores a disabled Workflow that has started.
 
@@ -784,7 +784,7 @@ Tinkerbell version; enrollment ignores a disabled Workflow that has started.
 - **The hardware test and the releases** (9.5 item 1), by the runbook.
 - **Several addresses per machine** (9.5 item 7), only if the second network goes ahead.
 - **Not built, by decision:** BIOS settings and firmware, RAID and event subscriptions, desired power state, a
-  provisioning concurrency limit (9.5).
+  provisioning concurrency limit (9.5). The BMC reset operation was built and dropped (10.1).
 - **Still unknown:** whether UniFi's duplicate fixed-IP check counts a disabled reservation; it needs the
   controller.
 
