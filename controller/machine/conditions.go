@@ -19,7 +19,6 @@ package machine
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
@@ -83,48 +82,20 @@ func (scope *machineReconcileScope) noHardwareMessage() string {
 	return "no unclaimed Hardware matches the machine's hardwareAffinity"
 }
 
-// workflowStatusMessage describes where wf is: its current task and action, and the action's
-// message, such as why it failed.
-func workflowStatusMessage(wf *tinkv2.Workflow) string {
-	meta := wf.Status.Metadata
-
-	var parts []string
-
-	if meta.Task.Name != "" {
-		parts = append(parts, fmt.Sprintf("task %q", meta.Task.Name))
-	}
-
-	if meta.Action.Name != "" {
-		parts = append(parts, fmt.Sprintf("action %q", meta.Action.Name))
-	}
-
-	msg := strings.Join(parts, ", ")
-
-	if meta.Action.Message != "" {
-		if msg != "" {
-			msg += ": "
-		}
-
-		msg += meta.Action.Message
-	}
-
-	return msg
-}
-
 // reportWorkflow records the Provisioned condition for the Workflow's state.
 func (scope *machineReconcileScope) reportWorkflow(wf *tinkv2.Workflow) {
 	msg := workflowStatusMessage(wf)
 
-	switch wf.Status.Metadata.Workflow.State {
-	case tinkv2.StateSuccess:
+	switch outcomeOf(wf) {
+	case workflowSucceeded:
 		scope.setProvisioned()
-	case tinkv2.StateFailed:
+	case workflowFailed:
 		scope.setCondition(infrastructurev1.ProvisionedCondition, metav1.ConditionFalse,
 			infrastructurev1.WorkflowFailedReason, msg)
-	case tinkv2.StateTimeout:
+	case workflowTimedOut:
 		scope.setCondition(infrastructurev1.ProvisionedCondition, metav1.ConditionFalse,
 			infrastructurev1.WorkflowTimedOutReason, msg)
-	case tinkv2.StateRunning, tinkv2.StatePost:
+	case workflowRunning:
 		scope.setCondition(infrastructurev1.ProvisionedCondition, metav1.ConditionFalse,
 			infrastructurev1.WorkflowRunningReason, msg)
 	default:

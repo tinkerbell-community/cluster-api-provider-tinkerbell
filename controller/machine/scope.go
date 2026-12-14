@@ -308,13 +308,10 @@ func (scope *machineReconcileScope) reconcile(hw *tinkv2.Hardware) error { //nol
 
 	scope.reportWorkflow(wf)
 
-	// The Workflow's state, as v1alpha1 status.state was. Zero means it has not started.
-	switch wf.Status.Metadata.Workflow.State {
-	case tinkv2.StateFailed, tinkv2.StateTimeout:
+	switch outcomeOf(wf) {
+	case workflowFailed, workflowTimedOut:
 		return scope.retryProvisioning(wf, previousReason)
-	case tinkv2.StatePreparing, tinkv2.StatePending, tinkv2.StateRunning, tinkv2.StatePost:
-		return nil
-	case tinkv2.StateSuccess:
+	case workflowSucceeded:
 		scope.log.Info("Marking TinkerbellMachine as Ready")
 		scope.tinkerbellMachine.Status.Ready = true
 		scope.tinkerbellMachine.Status.Initialization = &infrastructurev1.TinkerbellMachineInitializationStatus{

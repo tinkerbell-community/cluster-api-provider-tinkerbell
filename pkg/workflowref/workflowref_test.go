@@ -176,11 +176,10 @@ func TestRender(t *testing.T) {
 	}
 
 	rendered := tinkv2.Reference{
-		Group:     "bootstrap.cluster.x-k8s.io",
-		Version:   "v1beta1",
-		Resource:  "talosconfigs",
-		Name:      "m1-config",
-		Namespace: "capi",
+		Group:    "bootstrap.cluster.x-k8s.io",
+		Version:  "v1beta1",
+		Resource: "talosconfigs",
+		Name:     "m1-config",
 	}
 
 	for _, tt := range []struct {

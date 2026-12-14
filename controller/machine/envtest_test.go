@@ -155,7 +155,7 @@ func envtestScope(g Gomega, tinkerbell client.Client, namespace, data string, ma
 func envtestHardware(g Gomega, tinkerbell client.Client, namespace string) *tinkv2.Hardware {
 	hw := workflowTestHardware(true)
 	hw.Namespace = namespace
-	hw.Spec.BMC.Connection.CredentialsRef = rufiov2.SimpleReference{Name: "bmc", Namespace: namespace}
+	hw.Spec.BMC.CredentialsSecretRef = &rufiov2.CredentialsSecretReference{Name: "bmc"}
 	g.Expect(tinkerbell.Create(context.Background(), hw)).To(Succeed())
 
 	return hw
@@ -199,10 +199,11 @@ func testTaskWorkflowCRDs(t *testing.T, tinkerbell client.Client, namespace stri
 	hw := envtestHardware(g, tinkerbell, namespace)
 	g.Expect(tinkerbell.Create(context.Background(), sharedTask("shared", namespace))).To(Succeed())
 
-	install := &tinkv2.BootOptions{ToggleNetboot: true, BootMode: tinkv2.BootModeNetboot}
-	finish := &tinkv2.BootOptions{
-		BootMode:   tinkv2.BootModeCustomboot,
-		Customboot: &tinkv2.Customboot{PostOperations: []rufiov2.Operations{{PowerAction: ptr.To(rufiov2.PowerActionHardOff)}}},
+	off := infrastructurev1.PowerActionHardOff
+	install := &infrastructurev1.TaskBootOptions{ToggleNetboot: true, BootMode: infrastructurev1.BootModeNetboot}
+	finish := &infrastructurev1.TaskBootOptions{
+		BootMode:   infrastructurev1.BootModeCustomboot,
+		Customboot: &infrastructurev1.TaskCustomboot{PostOperations: []infrastructurev1.BMCOperations{{PowerAction: &off}}},
 	}
 
 	scope := envtestScope(g, tinkerbell, namespace, "")
@@ -215,9 +216,12 @@ func testTaskWorkflowCRDs(t *testing.T, tinkerbell client.Client, namespace stri
 	wf := &tinkv2.Workflow{}
 	g.Expect(tinkerbell.Get(scope.ctx, client.ObjectKey{Name: wfMachine, Namespace: namespace}, wf)).To(Succeed())
 	g.Expect(wf.Spec.Tasks).To(HaveLen(2))
-	g.Expect(wf.Spec.Tasks[0].Hardware.BootOptions).To(Equal(install))
-	g.Expect(wf.Spec.Tasks[1].Hardware.BootOptions).To(Equal(finish))
-	g.Expect(wf.Spec.Tasks[1].TaskRef).To(Equal(tinkv2.SimpleReference{Name: "shared", Namespace: namespace}))
+	g.Expect(wf.Spec.Tasks[0].Boot).To(Equal(&tinkv2.Boot{Method: tinkv2.BootMethodNetboot, NetbootPolicy: tinkv2.NetbootPolicyEnabledDuringTask}))
+	g.Expect(wf.Spec.Tasks[1].Boot).To(Equal(&tinkv2.Boot{
+		Method:     tinkv2.BootMethodCustomBoot,
+		CustomBoot: &tinkv2.CustomBoot{PostOperations: []rufiov2.Operation{{Power: ptr.To(rufiov2.PowerOperationOff)}}},
+	}))
+	g.Expect(wf.Spec.Tasks[1].TaskRef).To(Equal(&tinkv2.SimpleReference{Name: "shared"}))
 
 	g.Expect(scope.removeDependencies()).To(Succeed())
 
@@ -258,7 +262,7 @@ func testBootOptionsCRDs(options infrastructurev1.BootOptions) func(*testing.T, 
 
 		wf := &tinkv2.Workflow{}
 		g.Expect(tinkerbell.Get(scope.ctx, client.ObjectKey{Name: wfMachine, Namespace: namespace}, wf)).To(Succeed())
-		g.Expect(wf.Spec.Tasks[0].Hardware.BootOptions.BootMode).NotTo(BeEmpty())
+		g.Expect(wf.Spec.Tasks[0].Boot.Method).NotTo(BeEmpty())
 		g.Expect(wf.Annotations).NotTo(HaveKey(AnnotationCompatibilityMode))
 	}
 }
@@ -278,7 +282,7 @@ func testBMCJobCRDs(t *testing.T, tinkerbell client.Client, namespace string) {
 	g.Expect(jobs.Items).To(HaveLen(2), "the API server must accept both Jobs")
 
 	for _, job := range jobs.Items {
-		g.Expect(job.Spec.HardwareRef).To(Equal(&rufiov2.SimpleReference{Name: wfHardware, Namespace: namespace}))
+		g.Expect(job.Spec.HardwareRef).To(Equal(&rufiov2.SimpleReference{Name: wfHardware}))
 	}
 }
 
@@ -324,18 +328,20 @@ func testHardwareWritesCRDs(t *testing.T, tinkerbell client.Client, namespace st
 	stored := &tinkv2.Hardware{}
 	g.Expect(tinkerbell.Get(scope.ctx, client.ObjectKeyFromObject(hw), stored)).To(Succeed())
 	g.Expect(stored.Annotations).To(HaveKeyWithValue(conversion.AnnotationV1Alpha1, stash))
-	g.Expect(stored.Spec.NetworkInterfaces[ipamMAC].IPAM.IPv4).To(Equal(&tinkv2.IP{
-		Address: "10.1.40.32", Prefix: "24", Gateway: "10.1.40.1", Hostname: ptr.To("node-1"),
+	g.Expect(stored.Spec.NetworkInterfaces[ipamMAC].IPAM.IPv4).To(Equal(&tinkv2.IPConfig{
+		Address: "10.1.40.32", Prefix: 24, Gateway: "10.1.40.1",
 	}))
-	g.Expect(stored.Spec.Instance.Userdata).To(Equal(ptr.To("#cloud-config")))
+	g.Expect(stored.Spec.NetworkInterfaces[ipamMAC].IPAM.Hostname).To(Equal(ptr.To("node-1")))
+	g.Expect(stored.Spec.Instance.UserData).To(Equal(ptr.To("#cloud-config")))
 
 	g.Expect(scope.releaseHardware(stored)).To(Succeed())
 
 	released := &tinkv2.Hardware{}
 	g.Expect(tinkerbell.Get(scope.ctx, client.ObjectKeyFromObject(hw), released)).To(Succeed())
 	g.Expect(released.Annotations).To(HaveKeyWithValue(conversion.AnnotationV1Alpha1, stash))
-	g.Expect(released.Spec.NetworkInterfaces[ipamMAC].IPAM.IPv4).To(Equal(&tinkv2.IP{Hostname: ptr.To("node-1")}))
-	g.Expect(released.Spec.Instance.Userdata).To(BeNil())
+	g.Expect(released.Spec.NetworkInterfaces[ipamMAC].IPAM).To(Equal(&tinkv2.IPAM{Hostname: ptr.To("node-1")}),
+		"the interface keeps its hostname")
+	g.Expect(released.Spec.Instance.UserData).To(BeNil())
 	g.Expect(released.Finalizers).To(BeEmpty())
 
 	view := &tinkv1.Hardware{}

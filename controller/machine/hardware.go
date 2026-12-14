@@ -105,7 +105,7 @@ func hardwareIP(hardware *tinkv2.Hardware) (string, error) {
 		return "", ErrHardwareFirstInterfaceNotDHCP
 	}
 
-	for _, ip := range []*tinkv2.IP{ipam.IPv4, ipam.IPv6} {
+	for _, ip := range []*tinkv2.IPConfig{ipam.IPv4, ipam.IPv6} {
 		if ip != nil && ip.Address != "" {
 			return ip.Address, nil
 		}
@@ -121,7 +121,7 @@ func hardwareIP(hardware *tinkv2.Hardware) (string, error) {
 // order. The primary interface is, in order of preference:
 //   - for Hardware created through v1alpha1, its first v1alpha1 interface that has a MAC: the
 //     interface CAPT has always used. The v1alpha1 order survives in the conversion annotation.
-//   - the interface spec.agentID names; an Agent's ID is typically its primary interface's MAC.
+//   - the interface spec.agent.id names; an Agent's ID is typically its primary interface's MAC.
 //   - the interface with the lowest MAC, the order Tinkerbell itself walks interfaces in.
 func primaryInterface(hw *tinkv2.Hardware) (tinkv2.MAC, error) {
 	if hw == nil {
@@ -136,7 +136,7 @@ func primaryInterface(hw *tinkv2.Hardware) (tinkv2.MAC, error) {
 		return mac, nil
 	}
 
-	if mac, ok := interfaceKey(hw, hw.Spec.AgentID); ok {
+	if mac, ok := interfaceKey(hw, hardwareAgentID(hw)); ok {
 		return mac, nil
 	}
 
@@ -188,17 +188,62 @@ func interfaceKey(hw *tinkv2.Hardware, mac string) (tinkv2.MAC, bool) {
 	return "", false
 }
 
-// hardwareLookupID is the identifier CAPT hands a Workflow as device_1, the Agent a template's
-// tasks run on, and puts in per-machine ISO URLs: spec.instance.lookupID, where v1alpha1's
-// metadata.instance.id converts to. Hardware without a lookupID falls back to its spec.agentID,
-// the Agent's ID in v1alpha2.
+// hardwareLookupID is the identifier CAPT hands a Workflow as device_1, the Agent its tasks run
+// on (see ensureHardwareAgent), and puts in per-machine ISO URLs: spec.instance.lookupID, where
+// v1alpha1's metadata.instance.id converts to. Hardware without a lookupID falls back to its
+// spec.agent.id, the Agent's ID in v1alpha2.
 func hardwareLookupID(hw *tinkv2.Hardware) string {
 	var lookupID string
 	if hw.Spec.Instance != nil {
 		lookupID = hw.Spec.Instance.LookupID
 	}
 
-	return cmp.Or(lookupID, hw.Spec.AgentID)
+	return cmp.Or(lookupID, hardwareAgentID(hw))
+}
+
+// hardwareAgentID returns hw's spec.agent.id, the Agent a Workflow task targeting hw runs on.
+func hardwareAgentID(hw *tinkv2.Hardware) string {
+	if hw.Spec.Agent == nil {
+		return ""
+	}
+
+	return hw.Spec.Agent.ID
+}
+
+// hardwareAgentChangedReason is the reason of the event recorded when CAPT changes a Hardware's
+// spec.agent.id.
+const hardwareAgentChangedReason = "HardwareAgentChanged"
+
+// ensureHardwareAgent makes hw's spec.agent.id the Agent CAPT has always run the machine's Workflow
+// on, hardwareLookupID. A Workflow task that targets a Hardware runs on that Hardware's Agent, so
+// this is how the Workflow keeps running where it did when CAPT named the Agent on each task. A
+// different spec.agent.id is replaced, and the change recorded on the TinkerbellMachine.
+func (scope *machineReconcileScope) ensureHardwareAgent(hw *tinkv2.Hardware) error {
+	id, current := hardwareLookupID(hw), hardwareAgentID(hw)
+	if id == "" || id == current {
+		return nil
+	}
+
+	if current != "" {
+		scope.warnf(hardwareAgentChangedReason,
+			"Hardware %s/%s spec.agent.id %q is set to %q, its spec.instance.lookupID: the machine's Workflow runs on that Agent",
+			hw.Namespace, hw.Name, current, id)
+	}
+
+	base := hw.DeepCopy()
+
+	if hw.Spec.Agent == nil {
+		hw.Spec.Agent = &tinkv2.Agent{}
+	}
+
+	hw.Spec.Agent.ID = id
+
+	// The merge patch carries spec.agent.id alone; the Agent's authentication is not CAPT's.
+	if err := scope.tinkerbellClient.Patch(scope.ctx, hw, client.MergeFrom(base)); err != nil {
+		return fmt.Errorf("setting Hardware %s/%s spec.agent.id: %w", hw.Namespace, hw.Name, err)
+	}
+
+	return nil
 }
 
 // hasBMC reports whether Rufio can reach hw's BMC from a Job that references hw (see
@@ -207,13 +252,13 @@ func hasBMC(hw *tinkv2.Hardware) bool {
 	return bmcjob.HasBMC(hw)
 }
 
-// hardwareUserData returns hw's spec.instance.userdata, or nil when it is not set.
+// hardwareUserData returns hw's spec.instance.userData, or nil when it is not set.
 func hardwareUserData(hw *tinkv2.Hardware) *string {
 	if hw.Spec.Instance == nil {
 		return nil
 	}
 
-	return hw.Spec.Instance.Userdata
+	return hw.Spec.Instance.UserData
 }
 
 // patchHardwareAnnotations adds annotations to the Hardware. The merge patch carries only them, so
@@ -310,9 +355,9 @@ func (scope *machineReconcileScope) ensureHardwareUserData(hw *tinkv2.Hardware, 
 		hw.Spec.Instance = &tinkv2.Instance{}
 	}
 
-	hw.Spec.Instance.Userdata = &userData
+	hw.Spec.Instance.UserData = &userData
 
-	// The merge patch carries spec.instance.userdata alone; the rest of spec.instance is not CAPT's.
+	// The merge patch carries spec.instance.userData alone; the rest of spec.instance is not CAPT's.
 	if err := scope.tinkerbellClient.Patch(scope.ctx, hw, client.MergeFrom(base)); err != nil {
 		return fmt.Errorf("patching Hardware object: %w", err)
 	}
@@ -528,7 +573,7 @@ func (scope *machineReconcileScope) releaseHardware(hw *tinkv2.Hardware) error {
 	// bootstrap token) from being served by Tootles to whatever boots this
 	// hardware next.
 	if hw.Spec.Instance != nil {
-		hw.Spec.Instance.Userdata = nil
+		hw.Spec.Instance.UserData = nil
 	}
 
 	// The same holds for the DHCP reservation written from IPAM: the claim is released right

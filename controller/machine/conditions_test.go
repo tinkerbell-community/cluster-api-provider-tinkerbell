@@ -101,9 +101,7 @@ func TestReconcileReportsWorkflowProgress(t *testing.T) {
 	g := NewWithT(t)
 
 	tm, err := machineWithWorkflowState(t, func(wf *tinkv2.Workflow) {
-		wf.Status.Metadata.Workflow.State = tinkv2.StateRunning
-		wf.Status.Metadata.Task = tinkv2.Metadata{Name: "install", State: tinkv2.StateRunning}
-		wf.Status.Metadata.Action = tinkv2.Metadata{Name: "image2disk", State: tinkv2.StateRunning}
+		wf.Status = workflowAt(metav1.ConditionUnknown, tinkv2.ReasonRunning, tinkv2.ActionStateRunning, "")
 	})
 	g.Expect(err).NotTo(HaveOccurred())
 
@@ -127,9 +125,7 @@ func TestReconcileReportsFailedAction(t *testing.T) {
 	g := NewWithT(t)
 
 	tm, _ := machineWithWorkflowState(t, func(wf *tinkv2.Workflow) {
-		wf.Status.Metadata.Workflow.State = tinkv2.StateFailed
-		wf.Status.Metadata.Task = tinkv2.Metadata{Name: "install", State: tinkv2.StateFailed}
-		wf.Status.Metadata.Action = tinkv2.Metadata{Name: "image2disk", State: tinkv2.StateFailed, Message: "disk not found"}
+		wf.Status = workflowAt(metav1.ConditionFalse, tinkv2.ReasonActionFailed, tinkv2.ActionStateFailed, "disk not found")
 	})
 
 	provisioned := conditions.Get(tm, infrastructurev1.ProvisionedCondition)
@@ -144,7 +140,7 @@ func TestReadySummaryFollowsProvisioned(t *testing.T) {
 	g := NewWithT(t)
 
 	tm, err := machineWithWorkflowState(t, func(wf *tinkv2.Workflow) {
-		wf.Status.Metadata.Workflow.State = tinkv2.StateSuccess
+		wf.Status = workflowAt(metav1.ConditionTrue, tinkv2.ReasonSucceeded, tinkv2.ActionStateSucceeded, "")
 	})
 	g.Expect(err).NotTo(HaveOccurred())
 
@@ -169,7 +165,7 @@ func TestMachineReportsHardwareFailureDomain(t *testing.T) {
 	hw.Labels = map[string]string{machine.FailureDomainLabel: "rack-a"}
 
 	wf := validWorkflow(tinkerbellMachineName, clusterNamespace)
-	wf.Status.Metadata.Workflow.State = tinkv2.StateRunning
+	wf.Status = workflowAt(metav1.ConditionUnknown, tinkv2.ReasonRunning, tinkv2.ActionStateRunning, "")
 
 	cl := kubernetesClientWithObjects(t, []runtime.Object{
 		validTinkerbellMachine(tinkerbellMachineName, clusterNamespace, machineName, hardwareUUID),
@@ -197,7 +193,7 @@ func TestDeprovisionWorkflowCarriesMachineVariables(t *testing.T) {
 	tm.Spec.HardwareName = hardwareName
 	tm.Spec.Deprovision = &infrastructurev1.Deprovision{Tasks: []infrastructurev1.MachineTask{{
 		Name:       "wipe",
-		TaskInline: &tinkv2.TaskSpec{Actions: []tinkv2.Action{{Name: "wipe", Image: "alpine"}}},
+		TaskInline: &infrastructurev1.TaskSpec{Actions: []infrastructurev1.TaskAction{{Name: "wipe", Image: "alpine"}}},
 	}}}
 	tm.Finalizers = []string{infrastructurev1.MachineFinalizer}
 	tm.DeletionTimestamp = &metav1.Time{Time: time.Now()}
@@ -205,7 +201,7 @@ func TestDeprovisionWorkflowCarriesMachineVariables(t *testing.T) {
 	hw := validHardware(hardwareName, hardwareUUID, hardwareIP)
 	hw.Annotations = map[string]string{machine.HardwareProvisionedAnnotation: "true"}
 	hw.Labels = map[string]string{machine.HardwareOwnerNameLabel: tinkerbellMachineName, machine.HardwareOwnerNamespaceLabel: clusterNamespace}
-	hw.Spec.BMC = &tinkv2.BMC{Connection: &rufiov2.Connection{Host: "10.0.0.1"}}
+	hw.Spec.BMC = &tinkv2.HardwareBMC{Connection: rufiov2.Connection{Host: "10.0.0.1"}}
 
 	cl := kubernetesClientWithObjects(t, []runtime.Object{
 		tm,
@@ -221,6 +217,5 @@ func TestDeprovisionWorkflowCarriesMachineVariables(t *testing.T) {
 
 	wf := &tinkv2.Workflow{}
 	g.Expect(cl.Get(context.Background(), types.NamespacedName{Name: tinkerbellMachineName + "-deprovision", Namespace: clusterNamespace}, wf)).To(Succeed())
-	g.Expect(wf.Spec.Globals).NotTo(BeNil())
-	g.Expect(wf.Spec.Globals.TemplateMap).To(HaveKeyWithValue(workflowref.MachineName, machineName))
+	g.Expect(wf.Spec.Vars).To(HaveKeyWithValue(workflowref.MachineName, machineName))
 }

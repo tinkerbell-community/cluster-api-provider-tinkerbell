@@ -11,21 +11,20 @@ import (
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/pkg/bmcjob"
 )
 
-// newBMCJob returns a Job in the machine's Tinkerbell namespace that runs operations against
-// hw's BMC.
-func (scope *machineReconcileScope) newBMCJob(name string, hw *tinkv2.Hardware, operations ...rufiov2.Operations) *rufiov2.Job {
-	return bmcjob.New(name, scope.tinkerbellNamespace(), types.NamespacedName{Name: hw.Name, Namespace: hw.Namespace}, operations...)
+// newBMCJob returns a Job that runs operations against hw's BMC, in order, in hw's namespace.
+func (scope *machineReconcileScope) newBMCJob(name string, hw *tinkv2.Hardware, operations ...rufiov2.Operation) *rufiov2.Job {
+	return bmcjob.New(name, types.NamespacedName{Name: hw.Name, Namespace: hw.Namespace}, operations...)
 }
 
-// powerAction returns the bmc operation that runs action.
-func powerAction(action rufiov2.PowerAction) rufiov2.Operations {
-	return bmcjob.Power(action)
+// powerOperation returns the bmc operation that sets the power state to power.
+func powerOperation(power rufiov2.PowerOperation) rufiov2.Operation {
+	return bmcjob.Power(power)
 }
 
 // createPowerOffJob creates a BMCJob object with the required tasks for hardware power off.
 func (scope *machineReconcileScope) createPowerOffJob(hw *tinkv2.Hardware) error {
 	bmcJob := scope.newBMCJob(fmt.Sprintf("%s-poweroff", scope.tinkerbellMachine.Name), hw,
-		powerAction(rufiov2.PowerActionHardOff))
+		powerOperation(rufiov2.PowerOperationOff))
 
 	if err := scope.setResourceOwnership(bmcJob); err != nil {
 		return fmt.Errorf("setting BMCJob ownership: %w", err)

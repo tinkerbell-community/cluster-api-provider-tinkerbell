@@ -144,11 +144,20 @@ func (scope *machineReconcileScope) newWorkflow(hw *tinkv2.Hardware) (*tinkv2.Wo
 // creates the v1alpha1 Template and the converted Workflow, which Tinkerbell runs in v1alpha1
 // compatibility mode exactly as it ran the v1alpha1 Workflow, and records why.
 func (scope *machineReconcileScope) createWorkflow(hw *tinkv2.Hardware) error {
+	if err := scope.ensureHardwareAgent(hw); err != nil {
+		return err
+	}
+
 	// A machine provisioned from a Task list never takes the template path below.
 	if tasks, origin := scope.taskSource(hw); len(tasks) > 0 {
 		return scope.createTaskWorkflow(hw, tasks, origin, scope.provisioningWorkflow())
 	}
 
+	return scope.createTemplateWorkflow(hw)
+}
+
+// createTemplateWorkflow creates the Workflow of a machine provisioned from a template.
+func (scope *machineReconcileScope) createTemplateWorkflow(hw *tinkv2.Hardware) error {
 	scope.warnIgnoredReferences()
 
 	wf, err := scope.newWorkflow(hw)
@@ -172,7 +181,7 @@ func (scope *machineReconcileScope) createWorkflow(hw *tinkv2.Hardware) error {
 		return err
 	}
 
-	native, tasks, reason, err := scope.nativeWorkflow(wf, data)
+	native, tasks, reason, err := scope.nativeWorkflow(hw, wf, data)
 	if err != nil {
 		return err
 	}
@@ -194,9 +203,10 @@ func (scope *machineReconcileScope) createWorkflow(hw *tinkv2.Hardware) error {
 	return nil
 }
 
-// nativeWorkflow returns wf rewritten to run the Tasks data converts to, and those Tasks, owned
-// by the machine. When wf cannot run natively it returns the reason instead.
-func (scope *machineReconcileScope) nativeWorkflow(wf *tinkv2.Workflow, data string) (*tinkv2.Workflow, []tinkv2.Task, string, error) {
+// nativeWorkflow returns wf rewritten to run the Tasks data converts to on hw's Agent, and those
+// Tasks, owned by the machine. When wf cannot run natively, for one because a template task's
+// worker is another Agent, it returns the reason instead.
+func (scope *machineReconcileScope) nativeWorkflow(hw *tinkv2.Hardware, wf *tinkv2.Workflow, data string) (*tinkv2.Workflow, []tinkv2.Task, string, error) {
 	conv, err := conversion.ConvertTemplate(data, templateFuncs())
 	if err != nil {
 		return nil, nil, "the template does not convert to v1alpha2 Tasks: " + notConvertibleReason(err), nil
@@ -211,7 +221,7 @@ func (scope *machineReconcileScope) nativeWorkflow(wf *tinkv2.Workflow, data str
 	tpl := scope.templateObject("")
 	native := wf.DeepCopy()
 
-	if err := conversion.RewriteWorkflowToTasks(native, tpl, conv); err != nil {
+	if err := conversion.RewriteWorkflowToTasks(native, tpl, conv, conversion.WithHardwareAgentID(hardwareAgentID(hw))); err != nil {
 		return nil, nil, "the Workflow cannot run the template's Tasks: " + notConvertibleReason(err), nil
 	}
 
@@ -280,11 +290,11 @@ func notConvertibleReason(err error) string {
 // templatedBootOptions reports whether any of wf's boot options contains a template action.
 func templatedBootOptions(wf *tinkv2.Workflow) bool {
 	for _, task := range wf.Spec.Tasks {
-		if task.Hardware == nil || task.Hardware.BootOptions == nil {
+		if task.Boot == nil {
 			continue
 		}
 
-		b, err := json.Marshal(task.Hardware.BootOptions)
+		b, err := json.Marshal(task.Boot)
 		if err != nil || strings.Contains(string(b), "{{") {
 			return true
 		}

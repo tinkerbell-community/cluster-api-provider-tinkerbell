@@ -25,28 +25,26 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-// New returns a Job named name in namespace that runs operations, in order, against the BMC of
-// the Hardware hardware: its spec.bmc.connection or, for Hardware created through v1alpha1, the
-// deprecated bmc Machine its bmcRef names (see HasBMC).
-func New(name, namespace string, hardware types.NamespacedName, operations ...rufiov2.Operations) *rufiov2.Job {
+// New returns a Job named name that runs operations, in order, against the BMC of the Hardware
+// hardware: its spec.bmc or, for Hardware created through v1alpha1, the deprecated bmc Machine
+// its bmcRef names (see HasBMC). A Job reads the Hardware in its own namespace, so it is created
+// in the Hardware's.
+func New(name string, hardware types.NamespacedName, operations ...rufiov2.Operation) *rufiov2.Job {
 	return &rufiov2.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
-			Namespace: namespace,
+			Namespace: hardware.Namespace,
 		},
 		Spec: rufiov2.JobSpec{
-			HardwareRef: &rufiov2.SimpleReference{
-				Name:      hardware.Name,
-				Namespace: hardware.Namespace,
-			},
-			Operations: operations,
+			HardwareRef: &rufiov2.SimpleReference{Name: hardware.Name},
+			Operations:  operations,
 		},
 	}
 }
 
-// Power returns the operation that runs action.
-func Power(action rufiov2.PowerAction) rufiov2.Operations {
-	return rufiov2.Operations{PowerAction: &action}
+// Power returns the operation that sets the power state to power.
+func Power(power rufiov2.PowerOperation) rufiov2.Operation {
+	return rufiov2.Operation{Power: &power}
 }
 
 // Completed reports whether Rufio finished job, and whether it failed.
@@ -69,7 +67,7 @@ func HasBMC(hw *tinkv2.Hardware) bool {
 		return false
 	}
 
-	if hw.Spec.BMC != nil && hw.Spec.BMC.Connection != nil {
+	if hw.Spec.BMC != nil && hw.Spec.BMC.Host != "" {
 		return true
 	}
 

@@ -52,10 +52,10 @@ const (
 type deprovisionCase struct {
 	withoutBMC     bool
 	notProvisioned bool
-	withWorkflow   bool          // a deprovision Workflow already exists
-	workflowState  tinkv2.State  // in this state
-	startedAgo     time.Duration // and was started this long ago, when set
-	foreignWF      bool          // the Workflow with the deprovision name belongs to another machine
+	withWorkflow   bool            // a deprovision Workflow already exists
+	workflowState  workflowOutcome // in this state
+	startedAgo     time.Duration   // and was started this long ago, when set
+	foreignWF      bool            // the Workflow with the deprovision name belongs to another machine
 }
 
 func deprovisionScope(t *testing.T, tc deprovisionCase) *machineReconcileScope {
@@ -82,11 +82,11 @@ func deprovisionScope(t *testing.T, tc deprovisionCase) *machineReconcileScope {
 		Spec: tinkv2.HardwareSpec{
 			StorageDevices:    []tinkv2.StorageDevice{{Name: "/dev/sda"}},
 			NetworkInterfaces: tinkv2.NetworkInterfaces{"00:00:00:00:00:01": {}},
-			Instance:          &tinkv2.Instance{Userdata: ptr.To("cluster PKI")},
+			Instance:          &tinkv2.Instance{UserData: ptr.To("cluster PKI")},
 		},
 	}
 	if !tc.withoutBMC {
-		hw.Spec.BMC = &tinkv2.BMC{Connection: &rufiov2.Connection{Host: "10.0.0.1"}}
+		hw.Spec.BMC = &tinkv2.HardwareBMC{Connection: rufiov2.Connection{Host: "10.0.0.1"}}
 	}
 
 	if !tc.notProvisioned {
@@ -107,10 +107,7 @@ func deprovisionScope(t *testing.T, tc deprovisionCase) *machineReconcileScope {
 		objects = append(objects,
 			&tinkv2.Workflow{
 				ObjectMeta: metav1.ObjectMeta{Name: dpMachine + "-deprovision", Namespace: dpNamespace, Labels: labels},
-				Status: tinkv2.WorkflowStatus{Metadata: tinkv2.WorkflowMetadata{
-					Workflow: tinkv2.Metadata{State: tc.workflowState},
-					Action:   tinkv2.Metadata{Name: "wipe-action", Message: "wipefs: device busy"},
-				}},
+				Status:     withAction(statusFor(tc.workflowState), "wipe", "wipe-action", tinkv2.ActionStateFailed, "wipefs: device busy"),
 			},
 			&tinkv2.Task{ObjectMeta: metav1.ObjectMeta{Name: dpMachine + "-deprovision-wipe", Namespace: dpNamespace, Labels: labels}},
 		)
@@ -164,7 +161,7 @@ func TestDeprovisionRunsTasksBeforePowerOff(t *testing.T) {
 
 	hw := &tinkv2.Hardware{}
 	g.Expect(dpGet(g, scope, dpHardware, hw)).To(BeTrue())
-	g.Expect(hw.Spec.Instance.Userdata).To(BeNil(), "the user data goes before the machine boots anything else")
+	g.Expect(hw.Spec.Instance.UserData).To(BeNil(), "the user data goes before the machine boots anything else")
 	g.Expect(hw.Labels).To(HaveKey(HardwareOwnerNameLabel), "the Hardware is held until the deprovision is done")
 
 	g.Expect(dpGet(g, scope, dpMachine+"-poweroff", &rufiov2.Job{})).To(BeFalse(), "not powered off yet")
@@ -184,7 +181,7 @@ func TestDeprovisionSuccessContinuesDeletion(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 
-	scope := deprovisionScope(t, deprovisionCase{withWorkflow: true, workflowState: tinkv2.StateSuccess})
+	scope := deprovisionScope(t, deprovisionCase{withWorkflow: true, workflowState: workflowSucceeded})
 
 	// Powering off is waited for with an error, as before.
 	g.Expect(scope.DeleteMachineWithDependencies()).To(MatchError(waitingForPowerOff()))
@@ -206,7 +203,7 @@ func TestDeprovisionSuccessContinuesDeletion(t *testing.T) {
 func TestDeprovisionFailureQuarantinesHardware(t *testing.T) {
 	t.Parallel()
 
-	for name, state := range map[string]tinkv2.State{"failed": tinkv2.StateFailed, "timed_out": tinkv2.StateTimeout} {
+	for name, state := range map[string]workflowOutcome{"failed": workflowFailed, "timed_out": workflowTimedOut} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			g := NewWithT(t)
@@ -258,7 +255,7 @@ func TestDeprovisionTimesOutByCAPTsClock(t *testing.T) {
 
 	// Tinkerbell starts a Workflow's own timeout only once an action runs; a machine that never
 	// boots into the installer would otherwise hold deletion forever.
-	scope := deprovisionScope(t, deprovisionCase{withWorkflow: true, workflowState: tinkv2.StatePending, startedAgo: 1000 * time.Second})
+	scope := deprovisionScope(t, deprovisionCase{withWorkflow: true, workflowState: workflowWaiting, startedAgo: 1000 * time.Second})
 	g.Expect(scope.DeleteMachineWithDependencies()).To(MatchError(waitingForPowerOff()))
 
 	hw := &tinkv2.Hardware{}
@@ -271,7 +268,7 @@ func TestDeprovisionRequeuesWhileWaiting(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 
-	scope := deprovisionScope(t, deprovisionCase{withWorkflow: true, workflowState: tinkv2.StatePending, startedAgo: 10 * time.Second})
+	scope := deprovisionScope(t, deprovisionCase{withWorkflow: true, workflowState: workflowWaiting, startedAgo: 10 * time.Second})
 	g.Expect(scope.DeleteMachineWithDependencies()).To(Succeed())
 
 	g.Expect(scope.requeueAfter).To(And(BeNumerically(">", 0), BeNumerically("<=", 30*time.Second)))
@@ -286,7 +283,7 @@ func TestDeprovisionLeavesAnotherMachinesWorkflowAlone(t *testing.T) {
 	g := NewWithT(t)
 
 	// A machine named <m>-deprovision owns a provisioning Workflow with exactly that name.
-	scope := deprovisionScope(t, deprovisionCase{withWorkflow: true, workflowState: tinkv2.StateSuccess, foreignWF: true})
+	scope := deprovisionScope(t, deprovisionCase{withWorkflow: true, workflowState: workflowSucceeded, foreignWF: true})
 	g.Expect(scope.DeleteMachineWithDependencies()).To(MatchError(waitingForPowerOff()))
 
 	g.Expect(dpGet(g, scope, dpMachine+"-deprovision", &tinkv2.Workflow{})).To(BeTrue(), "another machine's Workflow is not deleted")

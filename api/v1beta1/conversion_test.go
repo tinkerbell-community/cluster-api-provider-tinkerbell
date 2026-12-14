@@ -22,7 +22,6 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
-	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	"k8s.io/apimachinery/pkg/api/apitesting/fuzzer"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	runtimeserializer "k8s.io/apimachinery/pkg/runtime/serializer"
@@ -62,9 +61,9 @@ func v1beta1FuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
 			spec.ImageLookupOSDistro = ""
 			spec.ImageLookupOSVersion = ""
 		},
-		// Tinkerbell's Customboot is omitted from JSON when it has no operations (omitzero with
+		// A task Customboot is omitted from JSON when it has no operations (omitzero with
 		// an IsZero method), so an empty one reads back as nil, as it does from the API server.
-		func(b *tinkv2.BootOptions, c randfill.Continue) {
+		func(b *infrav2.TaskBootOptions, c randfill.Continue) {
 			c.FillNoCustom(b)
 			if b.Customboot != nil && b.Customboot.IsZero() {
 				b.Customboot = nil
@@ -242,8 +241,8 @@ func sampleTasks() []infrav2.MachineTask {
 	return []infrav2.MachineTask{
 		{
 			Name:        "install",
-			BootOptions: &tinkv2.BootOptions{ToggleNetboot: true, BootMode: tinkv2.BootModeNetboot},
-			TaskInline: &tinkv2.TaskSpec{Actions: []tinkv2.Action{
+			BootOptions: &infrav2.TaskBootOptions{ToggleNetboot: true, BootMode: infrav2.BootModeNetboot},
+			TaskInline: &infrav2.TaskSpec{Actions: []infrav2.TaskAction{
 				{Name: "stream-image", Image: "quay.io/tinkerbell/actions/image2disk:latest"},
 			}},
 		},

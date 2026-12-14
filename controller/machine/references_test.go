@@ -17,6 +17,7 @@ limitations under the License.
 package machine //nolint:testpackage
 
 import (
+	"maps"
 	"testing"
 
 	. "github.com/onsi/gomega" //nolint:revive // one day we will remove gomega
@@ -66,14 +67,15 @@ func Test_createWorkflow_sets_references_vars_and_machine_variables(t *testing.T
 
 	wf := getWorkflow(g, scope)
 	g.Expect(wf.Spec.References).To(Equal(map[string]tinkv2.Reference{"talos": {
-		Group:     "bootstrap.cluster.x-k8s.io",
-		Version:   "v1beta1",
-		Resource:  "talosconfigs",
-		Name:      "machine-1-config",
-		Namespace: wfNamespace,
+		Group:    "bootstrap.cluster.x-k8s.io",
+		Version:  "v1beta1",
+		Resource: "talosconfigs",
+		Name:     "machine-1-config",
 	}}))
-	g.Expect(wf.Spec.Vars).To(Equal(talosVars()))
-	g.Expect(wf.Spec.Globals.TemplateMap).To(Equal(map[string]string{
+
+	// Tasks read the machine's vars and the machine variables alike as .workflow.spec.vars.
+	wantVars := talosVars()
+	maps.Copy(wantVars, map[string]string{
 		"device_1":                wfAgent,
 		"machine_name":            wfMachine,
 		"machine_namespace":       wfNamespace,
@@ -82,7 +84,8 @@ func Test_createWorkflow_sets_references_vars_and_machine_variables(t *testing.T
 		"tinkerbell_machine_name": wfMachine,
 		"hardware_name":           wfHardware,
 		"hardware_namespace":      wfNamespace,
-	}))
+	})
+	g.Expect(wf.Spec.Vars).To(Equal(wantVars))
 }
 
 func Test_createWorkflow_without_references_sets_none(t *testing.T) {
@@ -97,8 +100,8 @@ func Test_createWorkflow_without_references_sets_none(t *testing.T) {
 
 	wf := getWorkflow(g, scope)
 	g.Expect(wf.Spec.References).To(BeNil())
-	g.Expect(wf.Spec.Vars).To(BeNil())
-	g.Expect(wf.Spec.Globals.TemplateMap).To(HaveKeyWithValue("device_1", wfAgent))
+	g.Expect(wf.Spec.Vars).To(HaveKeyWithValue("device_1", wfAgent))
+	g.Expect(wf.Spec.Vars).To(HaveLen(8), "the machine variables and device_1 alone")
 }
 
 // A reference that cannot be rendered stops the machine before anything is created, including
@@ -162,46 +165,27 @@ func Test_createTaskWorkflow_reference_problems_create_nothing(t *testing.T) {
 	}
 }
 
-// The Workflow lives in the Hardware's namespace, but a reference is limited to, and defaults
-// to, the machine's namespace: the Tinkerbell reference policy cannot tell machines of
-// different namespaces apart, so CAPT must.
-func Test_references_use_the_machine_namespace_not_the_workflow_namespace(t *testing.T) {
+// Tinkerbell resolves a Workflow's references in the Workflow's namespace, the Hardware's. A
+// reference is limited to the machine's namespace, because the Tinkerbell reference policy cannot
+// tell machines of different namespaces apart, so a machine whose Workflow is in another
+// namespace cannot have references at all.
+func Test_references_need_the_workflow_in_the_machine_namespace(t *testing.T) {
 	t.Parallel()
+	g := NewWithT(t)
 
-	inCAPINamespace := func(g Gomega) (*machineReconcileScope, *tinkv2.Hardware) {
-		hw := workflowTestHardware(false)
-		scope := workflowTestScope(g, "", hw)
-		scope.tinkerbellMachine.Namespace = "capi"
-		scope.machine.Namespace = "capi"
-		scope.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{inlineTask("install")}
+	hw := workflowTestHardware(false)
+	scope := workflowTestScope(g, "", hw)
+	scope.tinkerbellMachine.Namespace = "capi"
+	scope.machine.Namespace = "capi"
+	scope.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{inlineTask("install")}
+	scope.tinkerbellMachine.Spec.References = map[string]infrastructurev1.WorkflowReference{"talos": talosReference("")}
 
-		return scope, hw
-	}
-
-	t.Run("an empty namespace is the machine's", func(t *testing.T) {
-		t.Parallel()
-		g := NewWithT(t)
-
-		scope, hw := inCAPINamespace(g)
-		scope.tinkerbellMachine.Spec.References = map[string]infrastructurev1.WorkflowReference{"talos": talosReference("")}
-
-		g.Expect(scope.createWorkflow(hw)).To(Succeed())
-		g.Expect(getWorkflow(g, scope).Spec.References["talos"].Namespace).To(Equal("capi"))
-	})
-
-	t.Run("the Hardware's namespace is refused", func(t *testing.T) {
-		t.Parallel()
-		g := NewWithT(t)
-
-		scope, hw := inCAPINamespace(g)
-		scope.tinkerbellMachine.Spec.References = map[string]infrastructurev1.WorkflowReference{
-			"talos": talosReference("{{ .hardware_namespace }}"),
-		}
-
-		g.Expect(scope.createWorkflow(hw)).To(MatchError(ErrReferenceNotRendered))
-		expectNothingCreated(g, scope)
-		g.Expect(recordedEvents(scope)).To(ContainElement(ContainSubstring("Warning ReferenceOutsideNamespace")))
-	})
+	err := scope.createWorkflow(hw)
+	g.Expect(err).To(MatchError(ErrReferencesUnsupported))
+	g.Expect(err.Error()).To(ContainSubstring(wfNamespace))
+	expectNothingCreated(g, scope)
+	g.Expect(recordedEvents(scope)).To(ContainElement(SatisfyAll(
+		HavePrefix("Warning ReferencesUnsupported"), ContainSubstring(`"capi"`))))
 }
 
 // An external Tinkerbell would look the referenced objects up in its own cluster, where the
@@ -235,7 +219,7 @@ func Test_createTaskWorkflow_external_tinkerbell(t *testing.T) {
 		scope.tinkerbellMachine.Spec.Vars = map[string]string{"disk": "{{ (index .hardware.spec.storageDevices 0).name }}"}
 
 		g.Expect(scope.createWorkflow(hw)).To(Succeed())
-		g.Expect(getWorkflow(g, scope).Spec.Vars).To(Equal(scope.tinkerbellMachine.Spec.Vars))
+		g.Expect(getWorkflow(g, scope).Spec.Vars).To(HaveKeyWithValue("disk", scope.tinkerbellMachine.Spec.Vars["disk"]))
 	})
 }
 
@@ -256,6 +240,6 @@ func Test_createWorkflow_template_source_ignores_references(t *testing.T) {
 
 	wf := getWorkflow(g, scope)
 	g.Expect(wf.Spec.References).To(BeEmpty())
-	g.Expect(wf.Spec.Vars).To(BeEmpty())
+	g.Expect(wf.Spec.Vars).To(Equal(map[string]string{"device_1": wfAgent}), "the template's hardwareMap alone")
 	g.Expect(recordedEvents(scope)).To(ContainElement(ContainSubstring("Warning ReferencesIgnored")))
 }

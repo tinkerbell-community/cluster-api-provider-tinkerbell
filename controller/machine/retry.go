@@ -62,7 +62,7 @@ func (scope *machineReconcileScope) retryProvisioning(wf *tinkv2.Workflow, previ
 	attempts := max(scope.tinkerbellMachine.Status.ProvisioningAttempts, 1)
 
 	outcome, reason, result := "failed", infrastructurev1.WorkflowFailedReason, metrics.ResultFailed
-	if wf.Status.Metadata.Workflow.State == tinkv2.StateTimeout {
+	if outcomeOf(wf) == workflowTimedOut {
 		outcome, reason, result = "timed out", infrastructurev1.WorkflowTimedOutReason, metrics.ResultTimedOut
 	}
 
@@ -129,26 +129,4 @@ func (scope *machineReconcileScope) haltAfterActionsSucceeded(wf *tinkv2.Workflo
 	}
 
 	return nil
-}
-
-// actionsSucceeded reports whether every action of wf succeeded, so that its failure came after
-// them. Without rendered tasks it goes by the current action.
-func actionsSucceeded(wf *tinkv2.Workflow) bool {
-	actions := 0
-
-	for _, task := range wf.Status.RenderedTasks {
-		for _, action := range task.Actions {
-			if action.Metadata.State != tinkv2.StateSuccess {
-				return false
-			}
-
-			actions++
-		}
-	}
-
-	if actions > 0 {
-		return true
-	}
-
-	return wf.Status.Metadata.Action.State == tinkv2.StateSuccess
 }

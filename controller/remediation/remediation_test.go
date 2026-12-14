@@ -128,7 +128,7 @@ func newFixture(t *testing.T, o options) *fixture {
 
 	hw := &tinkv2.Hardware{ObjectMeta: metav1.ObjectMeta{Name: hwName, Namespace: ns}}
 	if !o.withoutBMC {
-		hw.Spec.BMC = &tinkv2.BMC{Connection: &rufiov2.Connection{Host: "10.0.0.1"}}
+		hw.Spec.BMC = &tinkv2.HardwareBMC{Connection: rufiov2.Connection{Host: "10.0.0.1"}}
 	}
 
 	limit := o.retryLimit
@@ -274,7 +274,7 @@ func TestRemediationPowersOffThenOn(t *testing.T) {
 	off := f.job(g, jobName(0, ""))
 	g.Expect(off.Spec.HardwareRef.Name).To(Equal(hwName))
 	g.Expect(off.Spec.Operations).To(HaveLen(1))
-	g.Expect(*off.Spec.Operations[0].PowerAction).To(Equal(rufiov2.PowerActionHardOff))
+	g.Expect(*off.Spec.Operations[0].Power).To(Equal(rufiov2.PowerOperationOff))
 
 	// Still powering off: nothing else happens.
 	f.reconcile(g)
@@ -287,7 +287,7 @@ func TestRemediationPowersOffThenOn(t *testing.T) {
 	g.Expect(f.remediation(g).Status.OutOfServiceTaintAdded).To(BeTrue())
 
 	on := f.job(g, jobName(0, "-on"))
-	g.Expect(*on.Spec.Operations[0].PowerAction).To(Equal(rufiov2.PowerActionOn))
+	g.Expect(*on.Spec.Operations[0].Power).To(Equal(rufiov2.PowerOperationOn))
 
 	f.completeJob(g, jobName(0, "-on"))
 	f.reconcile(g)

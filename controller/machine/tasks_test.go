@@ -44,7 +44,7 @@ import (
 func inlineTask(name string) infrastructurev1.MachineTask {
 	return infrastructurev1.MachineTask{
 		Name:       name,
-		TaskInline: &tinkv2.TaskSpec{Actions: []tinkv2.Action{{Name: name + "-action", Image: "alpine"}}},
+		TaskInline: &infrastructurev1.TaskSpec{Actions: []infrastructurev1.TaskAction{{Name: name + "-action", Image: "alpine"}}},
 	}
 }
 
@@ -178,15 +178,21 @@ func Test_taskSource(t *testing.T) {
 	}
 }
 
-func Test_taskBootOptions_explicit_are_copied_verbatim(t *testing.T) {
+func Test_taskBootOptions_explicit_are_converted_as_written(t *testing.T) {
 	t.Parallel()
 
-	first := &tinkv2.BootOptions{ToggleNetboot: true, BootMode: tinkv2.BootModeNetboot}
-	last := &tinkv2.BootOptions{
-		BootMode: tinkv2.BootModeCustomboot,
-		Customboot: &tinkv2.Customboot{
-			PostOperations: []rufiov2.Operations{{PowerAction: ptr.To(rufiov2.PowerActionHardOff)}},
+	off := infrastructurev1.PowerActionHardOff
+	first := &infrastructurev1.TaskBootOptions{ToggleNetboot: true, BootMode: infrastructurev1.BootModeNetboot}
+	last := &infrastructurev1.TaskBootOptions{
+		BootMode: infrastructurev1.BootModeCustomboot,
+		Customboot: &infrastructurev1.TaskCustomboot{
+			PostOperations: []infrastructurev1.BMCOperations{{PowerAction: &off}},
 		},
+	}
+	wantFirst := &tinkv2.Boot{Method: tinkv2.BootMethodNetboot, NetbootPolicy: tinkv2.NetbootPolicyEnabledDuringTask}
+	wantLast := &tinkv2.Boot{
+		Method:     tinkv2.BootMethodCustomBoot,
+		CustomBoot: &tinkv2.CustomBoot{PostOperations: []rufiov2.Operation{{Power: ptr.To(rufiov2.PowerOperationOff)}}},
 	}
 
 	tasks := []infrastructurev1.MachineTask{inlineTask("a"), refTask("b", "shared"), inlineTask("c")}
@@ -204,10 +210,9 @@ func Test_taskBootOptions_explicit_are_copied_verbatim(t *testing.T) {
 		got, err := scope.taskBootOptions(hw, tasks)
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(got).To(HaveLen(3))
-		g.Expect(cmp.Diff(first, got[0])).To(BeEmpty(), "with BMC: %v", withBMC)
+		g.Expect(cmp.Diff(wantFirst, got[0])).To(BeEmpty(), "with BMC: %v", withBMC)
 		g.Expect(got[1]).To(BeNil(), "with BMC: %v", withBMC)
-		g.Expect(cmp.Diff(last, got[2])).To(BeEmpty(), "with BMC: %v", withBMC)
-		g.Expect(got[0]).NotTo(BeIdenticalTo(first), "the entries' boot options are copied")
+		g.Expect(cmp.Diff(wantLast, got[2])).To(BeEmpty(), "with BMC: %v", withBMC)
 	}
 }
 
@@ -216,9 +221,9 @@ func Test_taskBootOptions_default_goes_on_the_first_entry(t *testing.T) {
 
 	tasks := []infrastructurev1.MachineTask{inlineTask("a"), refTask("b", "shared")}
 
-	for withBMC, want := range map[bool]*tinkv2.BootOptions{
-		true:  {ToggleNetboot: true, BootMode: tinkv2.BootModeNetboot},
-		false: {ToggleNetboot: true},
+	for withBMC, want := range map[bool]*tinkv2.Boot{
+		true:  {Method: tinkv2.BootMethodNetboot, NetbootPolicy: tinkv2.NetbootPolicyEnabledDuringTask},
+		false: {NetbootPolicy: tinkv2.NetbootPolicyEnabledDuringTask},
 	} {
 		g := NewWithT(t)
 
@@ -247,10 +252,10 @@ func Test_taskBootOptions_default_iso(t *testing.T) {
 
 	got, err := scope.taskBootOptions(hw, []infrastructurev1.MachineTask{inlineTask("a")})
 	g.Expect(err).NotTo(HaveOccurred())
-	g.Expect(got).To(Equal([]*tinkv2.BootOptions{{
-		ToggleNetboot: true,
-		BootMode:      tinkv2.BootModeIsoboot,
-		ISOURL:        "http://smee:7171/iso/52-54-00-00-00-01/hook.iso",
+	g.Expect(got).To(Equal([]*tinkv2.Boot{{
+		Method:        tinkv2.BootMethodISOBoot,
+		NetbootPolicy: tinkv2.NetbootPolicyEnabledDuringTask,
+		ISOBoot:       &tinkv2.ISOBoot{URL: "http://smee:7171/iso/52-54-00-00-00-01/hook.iso"},
 	}}))
 }
 
@@ -286,7 +291,7 @@ func sharedTask(name, namespace string) *tinkv2.Task {
 func taskRefs(wf *tinkv2.Workflow) []tinkv2.SimpleReference {
 	refs := make([]tinkv2.SimpleReference, 0, len(wf.Spec.Tasks))
 	for _, task := range wf.Spec.Tasks {
-		refs = append(refs, task.TaskRef)
+		refs = append(refs, *task.TaskRef)
 	}
 
 	return refs
@@ -305,17 +310,25 @@ func Test_createWorkflow_runs_inline_tasks(t *testing.T) {
 	task := &tinkv2.Task{}
 	g.Expect(scope.tinkerbellClient.Get(scope.ctx, types.NamespacedName{Name: "machine-1-install", Namespace: wfNamespace}, task)).To(Succeed())
 	expectOwnedByMachine(g, scope, task)
-	g.Expect(task.Spec).To(Equal(*inlineTask("install").TaskInline))
+	g.Expect(task.Spec).To(Equal(tinkv2.TaskSpec{Actions: []tinkv2.Action{{Name: "install-action", Image: "alpine"}}}))
 
 	wf := getWorkflow(g, scope)
 	expectOwnedByMachine(g, scope, wf)
 	g.Expect(wf.Annotations).NotTo(HaveKey(AnnotationCompatibilityMode))
 	g.Expect(wf.Spec.Tasks).To(HaveLen(1))
-	g.Expect(wf.Spec.Tasks[0].TaskRef).To(Equal(tinkv2.SimpleReference{Name: "machine-1-install", Namespace: wfNamespace}))
-	g.Expect(wf.Spec.Tasks[0].AgentID).To(Equal(wfAgent))
-	g.Expect(wf.Spec.Tasks[0].Hardware.HardwareRef).To(Equal(&tinkv2.SimpleReference{Name: wfHardware, Namespace: wfNamespace}))
-	g.Expect(wf.Spec.Tasks[0].Hardware.BootOptions).To(Equal(&tinkv2.BootOptions{ToggleNetboot: true}))
-	g.Expect(wf.Spec.Globals.TemplateMap).To(HaveKeyWithValue("device_1", wfAgent))
+	g.Expect(wf.Spec.Tasks[0]).To(Equal(tinkv2.WorkflowTask{
+		Name:         "install",
+		Target:       tinkv2.WorkflowTaskTarget{HardwareRef: &tinkv2.SimpleReference{Name: wfHardware}},
+		RenderPolicy: tinkv2.RenderPolicyOnCreate,
+		TaskRef:      &tinkv2.SimpleReference{Name: "machine-1-install"},
+		Boot:         &tinkv2.Boot{NetbootPolicy: tinkv2.NetbootPolicyEnabledDuringTask},
+	}))
+	g.Expect(wf.Spec.Vars).To(HaveKeyWithValue("device_1", wfAgent))
+
+	// The Workflow's task runs on the Hardware's Agent, which CAPT set to the ID it has always used.
+	stored := &tinkv2.Hardware{}
+	g.Expect(scope.tinkerbellClient.Get(scope.ctx, client.ObjectKeyFromObject(hw), stored)).To(Succeed())
+	g.Expect(stored.Spec.Agent).To(Equal(&tinkv2.Agent{ID: wfAgent}))
 
 	exists, err := scope.templateExists()
 	g.Expect(err).NotTo(HaveOccurred())
@@ -336,9 +349,9 @@ func Test_createWorkflow_runs_a_mixed_list_in_order(t *testing.T) {
 	g.Expect(scope.createWorkflow(hw)).To(Succeed())
 
 	g.Expect(taskRefs(getWorkflow(g, scope))).To(Equal([]tinkv2.SimpleReference{
-		{Name: "machine-1-a", Namespace: wfNamespace},
-		{Name: "shared", Namespace: wfNamespace},
-		{Name: "machine-1-b", Namespace: wfNamespace},
+		{Name: "machine-1-a"},
+		{Name: "shared"},
+		{Name: "machine-1-b"},
 	}))
 
 	g.Expect(scope.removeDependencies()).To(Succeed())
@@ -395,7 +408,7 @@ func Test_createWorkflow_tasks_ignore_a_stale_template(t *testing.T) {
 
 	wf := getWorkflow(g, scope)
 	g.Expect(wf.Annotations).NotTo(HaveKey(AnnotationCompatibilityMode))
-	g.Expect(taskRefs(wf)).To(Equal([]tinkv2.SimpleReference{{Name: "machine-1-a", Namespace: wfNamespace}}))
+	g.Expect(taskRefs(wf)).To(Equal([]tinkv2.SimpleReference{{Name: "machine-1-a"}}))
 }
 
 func Test_createWorkflow_tasks_from_the_cluster_and_annotation(t *testing.T) {
@@ -410,7 +423,7 @@ func Test_createWorkflow_tasks_from_the_cluster_and_annotation(t *testing.T) {
 		scope.tinkerbellCluster.Spec.Tasks = []infrastructurev1.MachineTask{inlineTask("a")}
 
 		g.Expect(scope.createWorkflow(hw)).To(Succeed())
-		g.Expect(taskRefs(getWorkflow(g, scope))).To(Equal([]tinkv2.SimpleReference{{Name: "machine-1-a", Namespace: wfNamespace}}))
+		g.Expect(taskRefs(getWorkflow(g, scope))).To(Equal([]tinkv2.SimpleReference{{Name: "machine-1-a"}}))
 	})
 
 	t.Run("hardware annotation", func(t *testing.T) {
@@ -425,8 +438,8 @@ func Test_createWorkflow_tasks_from_the_cluster_and_annotation(t *testing.T) {
 		g.Expect(scope.createWorkflow(hw)).To(Succeed())
 
 		wf := getWorkflow(g, scope)
-		g.Expect(taskRefs(wf)).To(Equal([]tinkv2.SimpleReference{{Name: "shared", Namespace: wfNamespace}}))
-		g.Expect(wf.Spec.Tasks[0].Hardware.BootOptions).To(Equal(&tinkv2.BootOptions{ToggleNetboot: true, BootMode: tinkv2.BootModeNetboot}))
+		g.Expect(taskRefs(wf)).To(Equal([]tinkv2.SimpleReference{{Name: "shared"}}))
+		g.Expect(wf.Spec.Tasks[0].Boot).To(Equal(&tinkv2.Boot{Method: tinkv2.BootMethodNetboot, NetbootPolicy: tinkv2.NetbootPolicyEnabledDuringTask}))
 	})
 }
 
@@ -457,11 +470,12 @@ func Test_reconcile_reports_a_workflow_that_does_not_render(t *testing.T) {
 
 	hw := workflowTestHardware(false)
 	wf := &tinkv2.Workflow{ObjectMeta: metav1.ObjectMeta{Name: wfMachine, Namespace: wfNamespace}}
-	wf.Status.SetCondition(tinkv2.WorkflowCondition{
+	wf.Status.Conditions = []metav1.Condition{{
 		Type:    tinkv2.TemplateRenderedSuccess,
 		Status:  metav1.ConditionFalse,
+		Reason:  tinkv2.ReasonRenderFailed,
 		Message: "boom",
-	})
+	}}
 	scope := workflowTestScope(g, "", hw, wf)
 
 	err := scope.reconcile(hw)
@@ -475,8 +489,8 @@ func Test_bootModesWithoutBMC(t *testing.T) {
 	t.Parallel()
 
 	tasks := []infrastructurev1.MachineTask{inlineTask("netboot"), inlineTask("toggle"), refTask("plain", "shared")}
-	tasks[0].BootOptions = &tinkv2.BootOptions{ToggleNetboot: true, BootMode: tinkv2.BootModeNetboot}
-	tasks[1].BootOptions = &tinkv2.BootOptions{ToggleNetboot: true}
+	tasks[0].BootOptions = &infrastructurev1.TaskBootOptions{ToggleNetboot: true, BootMode: infrastructurev1.BootModeNetboot}
+	tasks[1].BootOptions = &infrastructurev1.TaskBootOptions{ToggleNetboot: true}
 
 	g := NewWithT(t)
 	g.Expect(bootModesWithoutBMC(workflowTestHardware(false), tasks)).To(Equal([]string{"netboot"}))
@@ -537,7 +551,7 @@ func Test_task_source_problems_are_recorded_on_the_machine(t *testing.T) {
 			setup: func(s *machineReconcileScope, _ *tinkv2.Hardware) {
 				s.tinkerbellMachine.Spec.BootOptions = infrastructurev1.BootOptions{BootMode: tinkv1.BootModeNetboot}
 				s.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{inlineTask("a")}
-				s.tinkerbellMachine.Spec.Tasks[0].BootOptions = &tinkv2.BootOptions{ToggleNetboot: true}
+				s.tinkerbellMachine.Spec.Tasks[0].BootOptions = &infrastructurev1.TaskBootOptions{ToggleNetboot: true}
 			},
 			want: "Warning BootOptionsIgnored",
 		},
@@ -545,7 +559,7 @@ func Test_task_source_problems_are_recorded_on_the_machine(t *testing.T) {
 			name: "boot mode without a BMC",
 			setup: func(s *machineReconcileScope, _ *tinkv2.Hardware) {
 				s.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{inlineTask("a")}
-				s.tinkerbellMachine.Spec.Tasks[0].BootOptions = &tinkv2.BootOptions{BootMode: tinkv2.BootModeNetboot}
+				s.tinkerbellMachine.Spec.Tasks[0].BootOptions = &infrastructurev1.TaskBootOptions{BootMode: infrastructurev1.BootModeNetboot}
 			},
 			want: "Warning BootModeWithoutBMC",
 		},
@@ -590,6 +604,8 @@ func Test_task_source_problems_are_recorded_on_the_machine(t *testing.T) {
 			hw := workflowTestHardware(tt.bmc)
 			scope := workflowTestScope(g, "", append(tt.objects, hw)...)
 			tt.setup(scope, hw)
+			// The setup may change the Hardware, which createWorkflow reads back when it patches it.
+			g.Expect(scope.tinkerbellClient.Update(scope.ctx, hw)).To(Succeed())
 
 			_ = scope.createWorkflow(hw)
 			g.Expect(recordedEvents(scope)).To(ContainElement(HavePrefix(tt.want)))
@@ -603,7 +619,7 @@ func Test_reconcile_records_a_workflow_that_does_not_render(t *testing.T) {
 
 	hw := workflowTestHardware(false)
 	wf := &tinkv2.Workflow{ObjectMeta: metav1.ObjectMeta{Name: wfMachine, Namespace: wfNamespace}}
-	wf.Status.SetCondition(tinkv2.WorkflowCondition{Type: tinkv2.TemplateRenderedSuccess, Status: metav1.ConditionFalse, Message: "boom"})
+	wf.Status.Conditions = []metav1.Condition{{Type: tinkv2.TemplateRenderedSuccess, Status: metav1.ConditionFalse, Reason: tinkv2.ReasonRenderFailed, Message: "boom"}}
 	scope := workflowTestScope(g, "", hw, wf)
 
 	g.Expect(scope.reconcile(hw)).NotTo(Succeed())

@@ -35,9 +35,9 @@ func bmcTestScope(g Gomega) *machineReconcileScope {
 func bmcTestHardware() *tinkv2.Hardware {
 	return &tinkv2.Hardware{
 		ObjectMeta: metav1.ObjectMeta{Name: "hw-1", Namespace: bmcTestNamespace},
-		Spec: tinkv2.HardwareSpec{BMC: &tinkv2.BMC{Connection: &rufiov2.Connection{
-			Host:           "10.0.0.10",
-			CredentialsRef: rufiov2.SimpleReference{Name: "hw-1-bmc", Namespace: bmcTestNamespace},
+		Spec: tinkv2.HardwareSpec{BMC: &tinkv2.HardwareBMC{Connection: rufiov2.Connection{
+			Host:                 "10.0.0.10",
+			CredentialsSecretRef: &rufiov2.CredentialsSecretReference{Name: "hw-1-bmc"},
 		}}},
 	}
 }
@@ -61,8 +61,8 @@ func Test_ensureBMCJobCompletionForDelete(t *testing.T) {
 		job := &rufiov2.Job{}
 		g.Expect(scope.tinkerbellClient.Get(scope.ctx, key, job)).To(Succeed())
 		g.Expect(job.Spec).To(Equal(rufiov2.JobSpec{
-			HardwareRef: &rufiov2.SimpleReference{Name: "hw-1", Namespace: bmcTestNamespace},
-			Operations:  []rufiov2.Operations{{PowerAction: ptr.To(rufiov2.PowerActionHardOff)}},
+			HardwareRef: &rufiov2.SimpleReference{Name: "hw-1"},
+			Operations:  []rufiov2.Operation{{Power: ptr.To(rufiov2.PowerOperationOff)}},
 		}))
 		g.Expect(job.Labels).To(HaveKeyWithValue(LabelMachineName, "machine-1"))
 		g.Expect(job.Labels).To(HaveKeyWithValue(LabelMachineNamespace, "capi"))
@@ -94,7 +94,7 @@ func Test_ensureBMCJobCompletionForDelete(t *testing.T) {
 			scope := bmcTestScope(g)
 			job := &rufiov2.Job{
 				ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace},
-				Spec:       rufiov2.JobSpec{Operations: []rufiov2.Operations{{PowerAction: ptr.To(rufiov2.PowerActionHardOff)}}},
+				Spec:       rufiov2.JobSpec{Operations: []rufiov2.Operation{{Power: ptr.To(rufiov2.PowerOperationOff)}}},
 				Status:     rufiov2.JobStatus{Conditions: tc.conditions},
 			}
 			g.Expect(scope.tinkerbellClient.Create(scope.ctx, job)).To(Succeed())

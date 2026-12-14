@@ -110,11 +110,11 @@ func Test_countOnce(t *testing.T) {
 // once the sequential ones are done.
 func TestDeprovisionOutcomeIsCountedOnce(t *testing.T) { //nolint:paralleltest // exact counter values
 	for name, tc := range map[string]struct { //nolint:paralleltest // exact counter values
-		state  tinkv2.State
+		state  workflowOutcome
 		result string
 	}{
-		"succeeded": {state: tinkv2.StateSuccess, result: metrics.ResultSucceeded},
-		"failed":    {state: tinkv2.StateFailed, result: metrics.ResultFailed},
+		"succeeded": {state: workflowSucceeded, result: metrics.ResultSucceeded},
+		"failed":    {state: workflowFailed, result: metrics.ResultFailed},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := NewWithT(t)
@@ -160,9 +160,9 @@ func forbidWorkflowPatch(scope *machineReconcileScope) {
 func TestDeprovisionOutcomeWithoutWorkflowPatch(t *testing.T) {
 	t.Parallel()
 
-	for name, state := range map[string]tinkv2.State{
-		"succeeded": tinkv2.StateSuccess,
-		"failed":    tinkv2.StateFailed,
+	for name, state := range map[string]workflowOutcome{
+		"succeeded": workflowSucceeded,
+		"failed":    workflowFailed,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

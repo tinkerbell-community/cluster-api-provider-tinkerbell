@@ -29,19 +29,19 @@ import (
 func TestNewReferencesTheHardware(t *testing.T) {
 	t.Parallel()
 
-	job := bmcjob.New("j", "ns", types.NamespacedName{Name: "hw", Namespace: "hw-ns"},
-		bmcjob.Power(rufiov2.PowerActionHardOff), bmcjob.Power(rufiov2.PowerActionOn))
+	job := bmcjob.New("j", types.NamespacedName{Name: "hw", Namespace: "hw-ns"},
+		bmcjob.Power(rufiov2.PowerOperationOff), bmcjob.Power(rufiov2.PowerOperationOn))
 
-	if job.Name != "j" || job.Namespace != "ns" {
+	if job.Name != "j" || job.Namespace != "hw-ns" {
 		t.Errorf("job is %s/%s", job.Namespace, job.Name)
 	}
 
-	if job.Spec.HardwareRef == nil || job.Spec.HardwareRef.Name != "hw" || job.Spec.HardwareRef.Namespace != "hw-ns" {
+	if job.Spec.HardwareRef == nil || job.Spec.HardwareRef.Name != "hw" {
 		t.Errorf("hardwareRef is %+v", job.Spec.HardwareRef)
 	}
 
-	if len(job.Spec.Operations) != 2 || *job.Spec.Operations[0].PowerAction != rufiov2.PowerActionHardOff ||
-		*job.Spec.Operations[1].PowerAction != rufiov2.PowerActionOn {
+	if len(job.Spec.Operations) != 2 || *job.Spec.Operations[0].Power != rufiov2.PowerOperationOff ||
+		*job.Spec.Operations[1].Power != rufiov2.PowerOperationOn {
 		t.Errorf("operations are %+v", job.Spec.Operations)
 	}
 }
@@ -79,7 +79,7 @@ func TestHasBMC(t *testing.T) {
 		t.Error("Hardware without spec.bmc has no BMC")
 	}
 
-	withBMC := &tinkv2.Hardware{Spec: tinkv2.HardwareSpec{BMC: &tinkv2.BMC{Connection: &rufiov2.Connection{Host: "10.0.0.1"}}}}
+	withBMC := &tinkv2.Hardware{Spec: tinkv2.HardwareSpec{BMC: &tinkv2.HardwareBMC{Connection: rufiov2.Connection{Host: "10.0.0.1"}}}}
 	if !bmcjob.HasBMC(withBMC) {
 		t.Error("Hardware with a BMC connection has a BMC")
 	}

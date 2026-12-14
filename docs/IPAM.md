@@ -61,7 +61,7 @@ keys its interfaces by MAC, so they have no order; the primary interface is:
 1. for Hardware created through v1alpha1, its first v1alpha1 interface that has a MAC, which
    is the interface CAPT used before (the v1alpha1 order survives in the conversion
    annotation);
-2. otherwise the interface `spec.agentID` names;
+2. otherwise the interface `spec.agent.id` names;
 3. otherwise the interface with the lowest MAC.
 
 Its MAC is recorded on the claim as `capt.tinkerbell.org/mac-address` and is the key the
@@ -90,7 +90,7 @@ CAPT claims a single address, of whichever family the pool hands out.
 When `addressFromPool` is set, CAPT owns the `address`, `prefix` and `gateway` of that
 interface's `ipam.ipv4` (or `ipam.ipv6`): it writes them when the claim is bound, re-asserts
 them on every reconcile, and clears them when the machine is deleted, in the same patch that
-clears `spec.instance.userdata`. Do not also set them by hand. The rest of that IP
+clears `spec.instance.userData`. Do not also set them by hand. The rest of that IP
 configuration (hostname, nameservers, NTP servers, VLAN, routes, search domains) and the other
 address family are not CAPT's: it never writes them, and every write is a merge patch of the
 three fields only.

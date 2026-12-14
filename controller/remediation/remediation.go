@@ -210,7 +210,7 @@ func (r *Reconciler) powerCycle(ctx context.Context, rem *infrastructurev1.Tinke
 	offName := fmt.Sprintf("%s-remediation-%s-%d", m.Name, jobKey(rem), rem.Status.RetryCount)
 	onName := offName + "-on"
 
-	if res, done, err := r.runStep(ctx, rem, m, target, offName, rufiov2.PowerActionHardOff, "powering the machine off"); !done || err != nil {
+	if res, done, err := r.runStep(ctx, rem, m, target, offName, rufiov2.PowerOperationOff, "powering the machine off"); !done || err != nil {
 		return res, err
 	}
 
@@ -218,7 +218,7 @@ func (r *Reconciler) powerCycle(ctx context.Context, rem *infrastructurev1.Tinke
 		return ctrl.Result{}, err
 	}
 
-	if res, done, err := r.runStep(ctx, rem, m, target, onName, rufiov2.PowerActionOn, "powering the machine on"); !done || err != nil {
+	if res, done, err := r.runStep(ctx, rem, m, target, onName, rufiov2.PowerOperationOn, "powering the machine on"); !done || err != nil {
 		return res, err
 	}
 
@@ -234,7 +234,7 @@ func (r *Reconciler) powerCycle(ctx context.Context, rem *infrastructurev1.Tinke
 // escalates the Machine; one still running is polled.
 func (r *Reconciler) runStep(
 	ctx context.Context, rem *infrastructurev1.TinkerbellRemediation, m *clusterv1.Machine,
-	target powerTarget, name string, action rufiov2.PowerAction, step string,
+	target powerTarget, name string, action rufiov2.PowerOperation, step string,
 ) (ctrl.Result, bool, error) {
 	job, err := r.ensureJob(ctx, name, target, action)
 	if err != nil {
@@ -425,7 +425,7 @@ func (r *Reconciler) provisionedMachine(ctx context.Context, m *clusterv1.Machin
 }
 
 // ensureJob returns the Job named name, creating it to run action when it does not exist.
-func (r *Reconciler) ensureJob(ctx context.Context, name string, target powerTarget, action rufiov2.PowerAction) (*rufiov2.Job, error) {
+func (r *Reconciler) ensureJob(ctx context.Context, name string, target powerTarget, action rufiov2.PowerOperation) (*rufiov2.Job, error) {
 	job := &rufiov2.Job{}
 
 	err := r.TinkerbellClient.Get(ctx, types.NamespacedName{Namespace: target.namespace, Name: name}, job)
@@ -437,7 +437,7 @@ func (r *Reconciler) ensureJob(ctx context.Context, name string, target powerTar
 		return nil, fmt.Errorf("getting bmc Job %s: %w", name, err)
 	}
 
-	job = bmcjob.New(name, target.namespace, target.hardware, bmcjob.Power(action))
+	job = bmcjob.New(name, target.hardware, bmcjob.Power(action))
 	job.Labels = target.labels
 
 	if err := r.TinkerbellClient.Create(ctx, job); err != nil && !apierrors.IsAlreadyExists(err) {

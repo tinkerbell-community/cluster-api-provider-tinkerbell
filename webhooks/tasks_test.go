@@ -21,7 +21,6 @@ import (
 	"testing"
 
 	. "github.com/onsi/gomega" //nolint:revive // one day we will remove gomega
-	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
@@ -33,7 +32,7 @@ import (
 func inline() infrastructurev1.MachineTask {
 	return infrastructurev1.MachineTask{
 		Name:       "a",
-		TaskInline: &tinkv2.TaskSpec{Actions: []tinkv2.Action{{Name: "a", Image: "alpine"}}},
+		TaskInline: &infrastructurev1.TaskSpec{Actions: []infrastructurev1.TaskAction{{Name: "a", Image: "alpine"}}},
 	}
 }
 
@@ -57,7 +56,7 @@ func Test_validateSource(t *testing.T) {
 	both.TaskRef = &infrastructurev1.TaskRef{Name: "shared"}
 
 	withRefs := inline()
-	withRefs.TaskInline.References = map[string]tinkv2.Reference{"secret": {Name: "s", Resource: "secrets", Version: "v1"}}
+	withRefs.TaskInline.References = map[string]infrastructurev1.TaskReference{"secret": {Name: "s", Resource: "secrets", Version: "v1"}}
 
 	for _, tt := range []struct {
 		name           string
@@ -238,9 +237,9 @@ func TestValidateDeprovisionRejectsInlineReferences(t *testing.T) {
 
 	tasks := []infrastructurev1.MachineTask{{
 		Name: "wipe",
-		TaskInline: &tinkv2.TaskSpec{
-			Actions:    []tinkv2.Action{{Name: "wipe", Image: "alpine"}},
-			References: map[string]tinkv2.Reference{"secret": {Resource: "secrets", Name: "s"}},
+		TaskInline: &infrastructurev1.TaskSpec{
+			Actions:    []infrastructurev1.TaskAction{{Name: "wipe", Image: "alpine"}},
+			References: map[string]infrastructurev1.TaskReference{"secret": {Resource: "secrets", Name: "s"}},
 		},
 	}}
 

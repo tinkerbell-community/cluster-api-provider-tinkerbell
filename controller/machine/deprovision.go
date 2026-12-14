@@ -76,7 +76,7 @@ func (scope *machineReconcileScope) deprovisionTaskNames() map[string]bool {
 
 	for _, task := range d.Tasks {
 		if task.TaskInline != nil {
-			names[scope.inlineTask(task, deprovisionTaskPrefix).Name] = true
+			names[scope.inlineTaskName(task, deprovisionTaskPrefix)] = true
 		}
 	}
 
@@ -125,8 +125,8 @@ func (scope *machineReconcileScope) reconcileDeprovision(hw *tinkv2.Hardware) (b
 
 // followDeprovision acts on the state of the deprovision Workflow wf.
 func (scope *machineReconcileScope) followDeprovision(hw *tinkv2.Hardware, wf *tinkv2.Workflow) (bool, error) {
-	switch wf.Status.Metadata.Workflow.State {
-	case tinkv2.StateSuccess:
+	switch outcomeOf(wf) {
+	case workflowSucceeded:
 		scope.eventf("DeprovisionSucceeded", "deprovision Workflow %s/%s succeeded on Hardware %s/%s", wf.Namespace, wf.Name, hw.Namespace, hw.Name)
 
 		if err := scope.countDeprovision(wf, metrics.ResultSucceeded); err != nil {
@@ -136,9 +136,9 @@ func (scope *machineReconcileScope) followDeprovision(hw *tinkv2.Hardware, wf *t
 		scope.recordDeprovision(deprovisionSucceeded)
 
 		return true, scope.removeDeprovisionWorkflow()
-	case tinkv2.StateFailed:
+	case workflowFailed:
 		return scope.failDeprovision(hw, wf, fmt.Sprintf("deprovision Workflow %s/%s failed: %s", wf.Namespace, wf.Name, workflowStatusMessage(wf)))
-	case tinkv2.StateTimeout:
+	case workflowTimedOut:
 		return scope.failDeprovision(hw, wf, fmt.Sprintf("deprovision Workflow %s/%s timed out: %s", wf.Namespace, wf.Name, workflowStatusMessage(wf)))
 	default:
 		return scope.waitForDeprovision(hw, wf)
@@ -269,7 +269,7 @@ func (scope *machineReconcileScope) clearHardwareUserData(hw *tinkv2.Hardware) e
 	}
 
 	base := hw.DeepCopy()
-	hw.Spec.Instance.Userdata = nil
+	hw.Spec.Instance.UserData = nil
 
 	if err := scope.tinkerbellClient.Patch(scope.ctx, hw, client.MergeFrom(base)); err != nil {
 		return fmt.Errorf("clearing the Hardware's user data: %w", err)

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/netip"
 	"reflect"
-	"strconv"
 	"strings"
 
 	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
@@ -69,7 +68,7 @@ var (
 type hardwareAddress struct {
 	family  int
 	address string
-	prefix  string
+	prefix  int32
 	gateway string
 }
 
@@ -88,18 +87,18 @@ func primaryInterfaceMAC(hw *tinkv2.Hardware) (string, error) {
 	return strings.ToLower(string(mac)), nil
 }
 
-// prefixLength validates an IP prefix length for the family and renders it as v1alpha2 stores it.
-func prefixLength(prefix int32, family int) (string, error) {
+// prefixLength validates an IP prefix length for the family.
+func prefixLength(prefix int32, family int) (int32, error) {
 	bits := int32(ipv4Bits)
 	if family == ipv6Family {
 		bits = ipv6Bits
 	}
 
 	if prefix < 0 || prefix > bits {
-		return "", fmt.Errorf("prefix /%d is not a valid IPv%d prefix length", prefix, family)
+		return 0, fmt.Errorf("prefix /%d is not a valid IPv%d prefix length", prefix, family)
 	}
 
-	return strconv.Itoa(int(prefix)), nil
+	return prefix, nil
 }
 
 // hardwareAddressFromIPAddress translates an allocated IPAddress into the reservation Tinkerbell
@@ -131,7 +130,7 @@ func hardwareAddressFromIPAddress(addr *ipamv1.IPAddress) (*hardwareAddress, err
 }
 
 // interfaceAddress returns the IP configuration of ni that holds addresses of family.
-func interfaceAddress(ni tinkv2.NetworkInterface, family int) *tinkv2.IP {
+func interfaceAddress(ni tinkv2.NetworkInterface, family int) *tinkv2.IPConfig {
 	if ni.IPAM == nil {
 		return nil
 	}
@@ -144,7 +143,7 @@ func interfaceAddress(ni tinkv2.NetworkInterface, family int) *tinkv2.IP {
 }
 
 // heldBy reports whether ip already carries the address, prefix and gateway of addr.
-func (addr *hardwareAddress) heldBy(ip *tinkv2.IP) bool {
+func (addr *hardwareAddress) heldBy(ip *tinkv2.IPConfig) bool {
 	return ip != nil && ip.Address == addr.address && ip.Prefix == addr.prefix && ip.Gateway == addr.gateway
 }
 
@@ -410,7 +409,7 @@ func (scope *machineReconcileScope) ensureHardwareAddress(hw *tinkv2.Hardware, m
 
 	current := interfaceAddress(ni, ip.family)
 	if current == nil {
-		current = &tinkv2.IP{}
+		current = &tinkv2.IPConfig{}
 	}
 
 	current.Address, current.Prefix, current.Gateway = ip.address, ip.prefix, ip.gateway
@@ -624,7 +623,8 @@ func clearHardwareAddress(hw *tinkv2.Hardware, mac string, family int) {
 		ni.IPAM.IPv6 = withoutAddress(ni.IPAM.IPv6)
 	}
 
-	if ni.IPAM.IPv4 == nil && ni.IPAM.IPv6 == nil {
+	// The hostname and VLAN ID of the interface are not CAPT's either.
+	if reflect.DeepEqual(*ni.IPAM, tinkv2.IPAM{}) {
 		ni.IPAM = nil
 	}
 
@@ -632,15 +632,15 @@ func clearHardwareAddress(hw *tinkv2.Hardware, mac string, family int) {
 }
 
 // withoutAddress returns ip without the fields CAPT writes, or nil when nothing else is set.
-func withoutAddress(ip *tinkv2.IP) *tinkv2.IP {
+func withoutAddress(ip *tinkv2.IPConfig) *tinkv2.IPConfig {
 	if ip == nil {
 		return nil
 	}
 
 	rest := *ip
-	rest.Address, rest.Prefix, rest.Gateway = "", "", ""
+	rest.Address, rest.Prefix, rest.Gateway = "", 0, ""
 
-	if reflect.DeepEqual(rest, tinkv2.IP{}) {
+	if reflect.DeepEqual(rest, tinkv2.IPConfig{}) {
 		return nil
 	}
 

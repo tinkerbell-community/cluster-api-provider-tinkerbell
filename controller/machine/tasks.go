@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
@@ -51,6 +52,9 @@ const (
 	taskConflictReason                   = "TaskConflict"
 	workflowNotRenderedReason            = "WorkflowNotRendered"
 	bootModeWithoutBMCReason             = "BootModeWithoutBMC"
+	taskOutsideNamespaceReason           = "TaskOutsideNamespace"
+	taskTemplatePathsReason              = "TaskTemplatePathsNotRewritten"
+	varsOverriddenReason                 = "VarsOverridden"
 )
 
 var (
@@ -64,6 +68,10 @@ var (
 	// ErrTaskManagedByCAPT is returned when a taskRef names a Task CAPT created for a machine,
 	// which CAPT deletes with that machine.
 	ErrTaskManagedByCAPT = errors.New("task is managed by CAPT for a machine")
+
+	// ErrTaskOutsideNamespace is returned when a taskRef names a Task in another namespace than
+	// the machine's Workflow: a Workflow runs Tasks of its own namespace only.
+	ErrTaskOutsideNamespace = errors.New("task is not in the Workflow's namespace")
 
 	// errWorkflowNotRendered is returned while Tinkerbell cannot render the machine's Workflow.
 	errWorkflowNotRendered = errors.New("workflow tasks did not render")
@@ -130,21 +138,28 @@ func (scope *machineReconcileScope) taskSource(hw *tinkv2.Hardware) ([]infrastru
 	return nil, ""
 }
 
-// taskBootOptions returns the boot options of each of tasks, index-aligned with them.
+// taskBootOptions returns the boot of each of tasks, index-aligned with them.
 //
-// When any entry sets bootOptions, every entry's are copied as written, and entries without get
+// When any entry sets bootOptions, every entry's are converted as written, and entries without get
 // none: what the user writes is what runs, as in a Tinkerbell v1alpha2 Workflow. Otherwise the
-// first entry gets the boot options CAPT has always given a machine (defaultBootOptions).
-func (scope *machineReconcileScope) taskBootOptions(hw *tinkv2.Hardware, tasks []infrastructurev1.MachineTask) ([]*tinkv2.BootOptions, error) {
-	options := make([]*tinkv2.BootOptions, len(tasks))
+// first entry gets the boot CAPT has always given a machine (defaultBootOptions).
+func (scope *machineReconcileScope) taskBootOptions(hw *tinkv2.Hardware, tasks []infrastructurev1.MachineTask) ([]*tinkv2.Boot, error) {
+	options := make([]*tinkv2.Boot, len(tasks))
 
 	explicit := false
 
 	for i, task := range tasks {
-		if task.BootOptions != nil {
-			options[i] = task.BootOptions.DeepCopy()
-			explicit = true
+		if task.BootOptions == nil {
+			continue
 		}
+
+		boot, err := taskBoot(task.BootOptions)
+		if err != nil {
+			return nil, fmt.Errorf("tasks entry %q: bootOptions: %w", task.Name, err)
+		}
+
+		options[i] = boot
+		explicit = true
 	}
 
 	if explicit {
@@ -193,10 +208,10 @@ func bootModesWithoutBMC(hw *tinkv2.Hardware, tasks []infrastructurev1.MachineTa
 	return names
 }
 
-// defaultBootOptions returns, as v1alpha2, the boot options CAPT gives a machine's Workflow
+// defaultBootOptions returns, as a v1alpha2 boot, the boot options CAPT gives a machine's Workflow
 // from spec.bootOptions: netboot toggled, plus the boot mode when the Hardware has a BMC.
 // They are those of the v1alpha1 Workflow CAPT has always built (newWorkflow), converted.
-func (scope *machineReconcileScope) defaultBootOptions(hw *tinkv2.Hardware) (*tinkv2.BootOptions, error) {
+func (scope *machineReconcileScope) defaultBootOptions(hw *tinkv2.Hardware) (*tinkv2.Boot, error) {
 	wf, err := scope.newWorkflow(hw)
 	if err != nil {
 		return nil, err
@@ -208,11 +223,11 @@ func (scope *machineReconcileScope) defaultBootOptions(hw *tinkv2.Hardware) (*ti
 		return nil, ErrTemplatedCustombootConfig
 	}
 
-	if len(wf.Spec.Tasks) == 0 || wf.Spec.Tasks[0].Hardware == nil {
+	if len(wf.Spec.Tasks) == 0 {
 		return nil, nil
 	}
 
-	return wf.Spec.Tasks[0].Hardware.BootOptions, nil
+	return wf.Spec.Tasks[0].Boot, nil
 }
 
 // createTaskWorkflow creates the machine's inline Tasks and a native v1alpha2 Workflow that runs
@@ -247,7 +262,7 @@ func (scope *machineReconcileScope) createTaskWorkflow(hw *tinkv2.Hardware, task
 		return err
 	}
 
-	wf := scope.taskWorkflow(hw, refs, boot, references, opts)
+	wf := scope.taskWorkflow(hw, workflowTaskNames(tasks), refs, boot, references, opts)
 	if err := scope.setResourceOwnership(wf); err != nil {
 		return fmt.Errorf("setting workflow ownership: %w", err)
 	}
@@ -281,7 +296,7 @@ func (scope *machineReconcileScope) resolveTasks(tasks []infrastructurev1.Machin
 			}
 
 			inline = append(inline, created)
-			refs[i] = tinkv2.SimpleReference{Name: created.Name, Namespace: created.Namespace}
+			refs[i] = tinkv2.SimpleReference{Name: created.Name}
 
 			continue
 		}
@@ -290,7 +305,7 @@ func (scope *machineReconcileScope) resolveTasks(tasks []infrastructurev1.Machin
 
 		switch {
 		case errors.Is(err, ErrTaskNotFound):
-			missing = append(missing, ref.Namespace+"/"+ref.Name)
+			missing = append(missing, scope.tinkerbellNamespace()+"/"+ref.Name)
 
 			continue
 		case err != nil:
@@ -319,12 +334,21 @@ func (scope *machineReconcileScope) resolveTasks(tasks []infrastructurev1.Machin
 }
 
 // referencedTask returns the reference to the existing Task task names, its namespace
-// defaulted to the Tinkerbell namespace. It returns ErrTaskNotFound when the Task does not exist
-// and ErrTaskManagedByCAPT when CAPT created it for a machine, which would delete it with that
-// machine; each problem is recorded on the TinkerbellMachine.
+// defaulted to the Tinkerbell namespace, where the Workflow is. It returns ErrTaskOutsideNamespace
+// for a Task in any other namespace, which a Workflow cannot run, ErrTaskNotFound when the Task
+// does not exist, and ErrTaskManagedByCAPT when CAPT created it for a machine, which would delete
+// it with that machine; each problem is recorded on the TinkerbellMachine.
 func (scope *machineReconcileScope) referencedTask(task infrastructurev1.MachineTask, origin string) (tinkv2.SimpleReference, error) {
 	key := types.NamespacedName{Name: task.TaskRef.Name, Namespace: cmp.Or(task.TaskRef.Namespace, scope.tinkerbellNamespace())}
-	ref := tinkv2.SimpleReference{Name: key.Name, Namespace: key.Namespace}
+	ref := tinkv2.SimpleReference{Name: key.Name}
+
+	if key.Namespace != scope.tinkerbellNamespace() {
+		scope.warnf(taskOutsideNamespaceReason,
+			"Task %s, entry %q of the %s tasks, is not in namespace %q, where the machine's Workflow runs Tasks from",
+			key, task.Name, origin, scope.tinkerbellNamespace())
+
+		return ref, fmt.Errorf("%w: %s", ErrTaskOutsideNamespace, key)
+	}
 
 	existing := &tinkv2.Task{}
 	if err := scope.tinkerbellClient.Get(scope.ctx, key, existing); err != nil {
@@ -350,23 +374,50 @@ func (scope *machineReconcileScope) referencedTask(task infrastructurev1.Machine
 	return ref, nil
 }
 
-// taskWorkflow returns the machine's Workflow running the Tasks refs on hw, each with its boot
-// options from boot (index-aligned), with the rendered references, the machine's vars, and the
-// machine variables in its template map.
+// taskWorkflow returns the machine's Workflow running the Tasks refs, named names, on hw, each
+// with its boot from boot (index-aligned), as opts says: named opts.name, bounded by
+// opts.timeoutSeconds, and with the rendered references and the machine's vars when
+// opts.references.
+//
+// The vars always hold the machine variables and device_1, the identifier templates have always
+// had: Tasks read them all as .workflow.spec.vars. They win over the machine's spec.vars entries
+// of the same name, which are recorded on the TinkerbellMachine.
 func (scope *machineReconcileScope) taskWorkflow(
-	hw *tinkv2.Hardware, refs []tinkv2.SimpleReference, boot []*tinkv2.BootOptions, references map[string]tinkv2.Reference, opts workflowOptions,
+	hw *tinkv2.Hardware, names []string, refs []tinkv2.SimpleReference, boot []*tinkv2.Boot, references map[string]tinkv2.Reference, opts workflowOptions,
 ) *tinkv2.Workflow {
+	var vars map[string]string
+	if opts.references {
+		vars = maps.Clone(scope.tinkerbellMachine.Spec.Vars)
+	}
+
+	system := scope.taskTemplateData(hw)
+
+	var overridden []string
+
+	for _, key := range slices.Sorted(maps.Keys(system)) {
+		if value, ok := vars[key]; ok && value != system[key] {
+			overridden = append(overridden, key)
+		}
+	}
+
+	if len(overridden) > 0 {
+		scope.warnf(varsOverriddenReason,
+			"spec.vars %s are machine variables, which the Workflow's vars carry instead", strings.Join(overridden, ", "))
+	}
+
+	if vars == nil {
+		vars = make(map[string]string, len(system))
+	}
+
+	maps.Copy(vars, system)
+
 	wf := &tinkv2.Workflow{
 		ObjectMeta: metav1.ObjectMeta{Name: opts.name, Namespace: scope.tinkerbellNamespace()},
 		Spec: tinkv2.WorkflowSpec{
-			Globals:    &tinkv2.Extra{TemplateMap: scope.taskTemplateData(hw)},
 			References: references,
+			TaskInputs: tinkv2.TaskInputs{Vars: vars},
 			Tasks:      make([]tinkv2.WorkflowTask, len(refs)),
 		},
-	}
-
-	if opts.references {
-		wf.Spec.Vars = maps.Clone(scope.tinkerbellMachine.Spec.Vars)
 	}
 
 	if opts.timeoutSeconds > 0 {
@@ -375,12 +426,11 @@ func (scope *machineReconcileScope) taskWorkflow(
 
 	for i, ref := range refs {
 		wf.Spec.Tasks[i] = tinkv2.WorkflowTask{
-			AgentID: hardwareLookupID(hw),
-			TaskRef: ref,
-			Hardware: &tinkv2.WorkflowHardware{
-				HardwareRef: &tinkv2.SimpleReference{Name: hw.Name, Namespace: hw.Namespace},
-				BootOptions: boot[i],
-			},
+			Name:         names[i],
+			Target:       tinkv2.WorkflowTaskTarget{HardwareRef: &tinkv2.SimpleReference{Name: hw.Name}},
+			RenderPolicy: tinkv2.RenderPolicyOnCreate,
+			TaskRef:      ref.DeepCopy(),
+			Boot:         boot[i],
 		}
 	}
 
@@ -405,22 +455,35 @@ func (scope *machineReconcileScope) provisioningWorkflow() workflowOptions {
 	return workflowOptions{name: scope.tinkerbellMachine.Name, references: true}
 }
 
+// inlineTaskName returns the name of the Task CAPT creates for the machine from an inline tasks
+// entry: the machine's name, prefix and the entry's name.
+func (scope *machineReconcileScope) inlineTaskName(task infrastructurev1.MachineTask, prefix string) string {
+	return scope.tinkerbellMachine.Name + "-" + prefix + task.Name
+}
+
 // inlineTask returns the Task CAPT creates for the machine from an inline tasks entry, named
-// after the machine, prefix and the entry.
+// inlineTaskName. Template paths that could not be rewritten to the current Tinkerbell shape are
+// recorded on the TinkerbellMachine; Tinkerbell reports the render failure they cause.
 func (scope *machineReconcileScope) inlineTask(task infrastructurev1.MachineTask, prefix string) tinkv2.Task {
+	spec, problems := taskSpec(task.TaskInline)
+	if len(problems) > 0 {
+		scope.warnf(taskTemplatePathsReason, "tasks entry %q: template paths not rewritten to the current Tinkerbell shape: %s",
+			task.Name, strings.Join(problems, "; "))
+	}
+
 	return tinkv2.Task{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      scope.tinkerbellMachine.Name + "-" + prefix + task.Name,
+			Name:      scope.inlineTaskName(task, prefix),
 			Namespace: scope.tinkerbellNamespace(),
 		},
-		Spec: *task.TaskInline.DeepCopy(),
+		Spec: spec,
 	}
 }
 
 // notRenderedMessage returns why Tinkerbell could not render wf, while it has not started and
 // says so, or "".
 func notRenderedMessage(wf *tinkv2.Workflow) string {
-	if wf.Status.Metadata.Workflow.State != 0 {
+	if wf.Status.StartTime != nil {
 		return ""
 	}
 

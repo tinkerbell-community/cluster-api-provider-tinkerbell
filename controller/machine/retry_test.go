@@ -71,7 +71,14 @@ func reconcileWithAttempts(cl client.Client, maxAttempts int) error {
 
 // failedProvisioning returns a client holding a machine on its attempt-th provisioning attempt,
 // whose Workflow ended in state, and an inline Task CAPT created for it.
-func failedProvisioning(t *testing.T, attempts int32, state tinkv2.State, provisioned bool) client.Client {
+// The Workflow outcomes failedProvisioning sets up.
+const (
+	attemptFailed = iota
+	attemptTimedOut
+	attemptSucceeded
+)
+
+func failedProvisioning(t *testing.T, attempts int32, state int, provisioned bool) client.Client {
 	t.Helper()
 
 	hardwareUUID := uuid.New().String()
@@ -84,11 +91,14 @@ func failedProvisioning(t *testing.T, attempts int32, state tinkv2.State, provis
 		machine.LabelMachineName:      tinkerbellMachineName,
 		machine.LabelMachineNamespace: clusterNamespace,
 	}
-	wf.Status.Metadata.Workflow.State = state
-	wf.Status.Metadata.Action = tinkv2.Metadata{Name: "image2disk", State: state, Message: "image not found"}
-	wf.Status.RenderedTasks = []tinkv2.TaskWithMetadata{{Name: "install", Actions: []tinkv2.ActionWithMetadata{
-		{Action: tinkv2.Action{Name: "image2disk"}, Metadata: tinkv2.Metadata{State: state, Message: "image not found"}},
-	}}}
+	switch state {
+	case attemptFailed:
+		wf.Status = workflowAt(metav1.ConditionFalse, tinkv2.ReasonActionFailed, tinkv2.ActionStateFailed, "image not found")
+	case attemptTimedOut:
+		wf.Status = workflowAt(metav1.ConditionFalse, tinkv2.ReasonTimedOut, tinkv2.ActionStateFailed, "image not found")
+	default:
+		wf.Status = workflowAt(metav1.ConditionTrue, tinkv2.ReasonSucceeded, tinkv2.ActionStateSucceeded, "")
+	}
 
 	task := &tinkv2.Task{ObjectMeta: metav1.ObjectMeta{
 		Name:      tinkerbellMachineName + "-install",
@@ -128,12 +138,12 @@ func TestFailedWorkflowIsRecreated(t *testing.T) {
 	t.Parallel()
 
 	for name, tc := range map[string]struct {
-		state  tinkv2.State
+		state  int
 		reason string
 		result string
 	}{
-		"failed":    {state: tinkv2.StateFailed, reason: infrastructurev1.WorkflowFailedReason, result: metrics.ResultFailed},
-		"timed_out": {state: tinkv2.StateTimeout, reason: infrastructurev1.WorkflowTimedOutReason, result: metrics.ResultTimedOut},
+		"failed":    {state: attemptFailed, reason: infrastructurev1.WorkflowFailedReason, result: metrics.ResultFailed},
+		"timed_out": {state: attemptTimedOut, reason: infrastructurev1.WorkflowTimedOutReason, result: metrics.ResultTimedOut},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -171,7 +181,7 @@ func TestRetryLimitStopsRecreating(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 
-	cl := failedProvisioning(t, 3, tinkv2.StateFailed, false)
+	cl := failedProvisioning(t, 3, attemptFailed, false)
 
 	g.Expect(reconcileWithAttempts(cl, 3)).To(Succeed(), "giving up is not a reconcile error")
 	g.Expect(workflowExists(g, cl)).To(BeTrue(), "the last failed Workflow is kept for inspection")
@@ -187,7 +197,7 @@ func TestUnsetAttemptsCountAsOne(t *testing.T) {
 	g := NewWithT(t)
 
 	// A machine provisioned by an earlier CAPT has no count: its Workflow is its first attempt.
-	cl := failedProvisioning(t, 0, tinkv2.StateFailed, false)
+	cl := failedProvisioning(t, 0, attemptFailed, false)
 
 	g.Expect(reconcileWithAttempts(cl, 1)).To(Succeed())
 	g.Expect(workflowExists(g, cl)).To(BeTrue())
@@ -201,7 +211,7 @@ func TestProvisionedMachineIsNeverRetried(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 
-	cl := failedProvisioning(t, 1, tinkv2.StateFailed, true)
+	cl := failedProvisioning(t, 1, attemptFailed, true)
 
 	g.Expect(reconcileWithAttempts(cl, 3)).To(Succeed())
 	g.Expect(workflowExists(g, cl)).To(BeTrue(), "nothing is removed from a provisioned machine")
@@ -214,16 +224,17 @@ func TestWorkflowThatFailedAfterItsActionsIsNotRetried(t *testing.T) {
 
 	// Tinkerbell fails a Workflow whose post step failed although every action succeeded: the OS
 	// is installed and the machine may have joined. Re-imaging it would be wrong.
-	cl := failedProvisioning(t, 1, tinkv2.StateFailed, false)
+	cl := failedProvisioning(t, 1, attemptFailed, false)
 
 	wf := &tinkv2.Workflow{}
 	key := types.NamespacedName{Name: tinkerbellMachineName, Namespace: clusterNamespace}
 	g.Expect(cl.Get(context.Background(), key, wf)).To(Succeed())
-	wf.Status.Metadata.Action = tinkv2.Metadata{Name: "kexec", State: tinkv2.StateSuccess}
-	wf.Status.RenderedTasks = []tinkv2.TaskWithMetadata{{Name: "install", Actions: []tinkv2.ActionWithMetadata{
-		{Action: tinkv2.Action{Name: "image2disk"}, Metadata: tinkv2.Metadata{State: tinkv2.StateSuccess}},
-		{Action: tinkv2.Action{Name: "kexec"}, Metadata: tinkv2.Metadata{State: tinkv2.StateSuccess}},
-	}}}
+	// The task failed in its boot operations after its Actions, ejecting the ISO.
+	wf.Status.Conditions[0].Reason = tinkv2.ReasonBootFailed
+	wf.Status.Tasks[0].Actions = []tinkv2.ActionStatus{
+		{Action: tinkv2.Action{Name: "image2disk"}, State: tinkv2.ActionStateSucceeded},
+		{Action: tinkv2.Action{Name: "kexec"}, State: tinkv2.ActionStateSucceeded},
+	}
 	g.Expect(cl.Update(context.Background(), wf)).To(Succeed())
 
 	g.Expect(reconcileWithAttempts(cl, 3)).To(Succeed())
@@ -243,11 +254,11 @@ func TestWorkflowOutcomeIsMarkedCounted(t *testing.T) {
 
 	for name, tc := range map[string]struct {
 		attempts    int32
-		state       tinkv2.State
+		state       int
 		provisioned bool
 	}{
-		"kept after the last attempt": {attempts: 3, state: tinkv2.StateFailed},
-		"succeeded":                   {attempts: 1, state: tinkv2.StateSuccess},
+		"kept after the last attempt": {attempts: 3, state: attemptFailed},
+		"succeeded":                   {attempts: 1, state: attemptSucceeded},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -269,7 +280,7 @@ func TestFailedWorkflowIsRecreatedWithoutWorkflowPatch(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 
-	fake, ok := failedProvisioning(t, 1, tinkv2.StateFailed, false).(client.WithWatch)
+	fake, ok := failedProvisioning(t, 1, attemptFailed, false).(client.WithWatch)
 	g.Expect(ok).To(BeTrue())
 
 	cl := interceptor.NewClient(fake, interceptor.Funcs{
@@ -293,7 +304,7 @@ func TestSuccessIsCountedBeforeHardwareIsProvisioned(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 
-	fake, ok := failedProvisioning(t, 1, tinkv2.StateSuccess, false).(client.WithWatch)
+	fake, ok := failedProvisioning(t, 1, attemptSucceeded, false).(client.WithWatch)
 	g.Expect(ok).To(BeTrue())
 
 	conflicts := 1
