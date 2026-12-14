@@ -28,6 +28,7 @@ Machines provisioned from `tasks` never need the Template CRD.
 
 | CAPT | Tinkerbell (tinkerbell-community) |
 | ---- | --------------------------------- |
+| unreleased | the first release with upstream's `v1alpha2` shape (Workflow `spec.tasks[].target`, Hardware `spec.agent`, `Succeeded` condition) and nothing earlier; built against that release's API module. Workflows CAPT creates need the Workflow in the machine's namespace for `references`, and Tasks in the Workflow's namespace |
 | v0.11.0 | v0.27.0 or later (tested with v0.28.6); adds `references` and `vars`, whose references need a Tinkerbell allow rule and read access to the kinds they name |
 | v0.10.1 | v0.27.0 or later (tested with v0.28.7); same as v0.10.0, built against API module v0.28.1, whose conversion takes `dhcp.uefi` from `spec.bmc.bootMode` as Tinkerbell v0.28.7 does |
 | v0.10.0 | v0.27.0 or later (tested with v0.28.6); adds `tasks`, which needs Tinkerbell's `v1alpha2` Task CRD |
@@ -37,32 +38,51 @@ Machines provisioned from `tasks` never need the Template CRD.
 | v0.8.x and earlier | any release that serves `v1alpha1` (v0.27 and v0.28 do) |
 
 CAPT builds against the
-fork's API module (`github.com/tinkerbell-community/tinkerbell/api` v0.28.1, replacing
-`github.com/tinkerbell/tinkerbell/api`) and uses its `conversion` package, so it maps the two
-versions exactly as Tinkerbell's conversion webhook does.
+fork's API module (`github.com/tinkerbell-community/tinkerbell/api`, replacing
+`github.com/tinkerbell/tinkerbell/api`, at the version CAPT's `go.mod` names) and uses its
+`conversion` package, so it maps the two versions exactly as Tinkerbell's conversion webhook
+does.
 
-CAPT's own API module (`github.com/tinkerbell/cluster-api-provider-tinkerbell/api`) embeds the
-fork's `v1alpha2` types in `tasks`, through the same `replace`. Go's `replace` directives only
-apply in the module being built, so a Go project that imports CAPT's API must add it too:
+CAPT's own API module (`github.com/tinkerbell/cluster-api-provider-tinkerbell/api`) keeps its
+own copies of the `v1alpha2` Task and boot option types `tasks` was written with (see below), and
+embeds the fork's `v1alpha1` customboot actions in `spec.bootOptions`, through the same
+`replace`. Upstream's `v1alpha1` actions lack the fork's `networkBootConfig` and `secureBoot`.
+Go's `replace` directives only apply in the module being built, so a Go project that imports
+CAPT's API must add it too, at the version CAPT's `go.mod` names:
 
 ```
-replace github.com/tinkerbell/tinkerbell/api => github.com/tinkerbell-community/tinkerbell/api v0.28.1
+replace github.com/tinkerbell/tinkerbell/api => github.com/tinkerbell-community/tinkerbell/api <version>
 ```
-
-Upstream `github.com/tinkerbell/tinkerbell/api` v0.23.0 has no `v1alpha2` package, and v0.25.0
-has one without the types `tasks` uses (such as `Customboot`).
 
 | Object | API version | What CAPT does with it |
 |---|---|---|
-| `Hardware` | `tinkerbell.org/v1alpha2` | Selects and claims it (labels, finalizer), writes `spec.instance.userdata`, the IPAM address, and the provisioned annotation, all as merge patches of those fields only |
-| `Workflow` | `tinkerbell.org/v1alpha2` | Creates one per machine; follows `status.metadata.workflow.state` |
+| `Hardware` | `tinkerbell.org/v1alpha2` | Selects and claims it (labels, finalizer), writes `spec.instance.userData`, `spec.agent.id` (see below), the IPAM address, and the provisioned annotation, all as merge patches of those fields only |
+| `Workflow` | `tinkerbell.org/v1alpha2` | Creates one per machine, every task targeting the machine's Hardware; follows its `Succeeded` condition (`TimedOut` is a timeout, any other `False` a failure) |
 | `Task` | `tinkerbell.org/v1alpha2` | Creates the Tasks of a machine's inline `tasks` entries, `<machine>-<name>`, or of its template's tasks, `<machine>-<task>`; reads, and never changes, the Tasks `taskRef` entries and the `capt-task-refs` annotation name |
 | `Template` | `tinkerbell.org/v1alpha1` | Only for the deprecated sources: reads the Templates `templateRef` and the template override annotation name; creates the machine's Template for a Workflow in compatibility mode. Not needed for `tasks` or an inline template that converts, so CAPT works when Tinkerbell has removed the Template CRD |
 | `Job` | `bmc.tinkerbell.org/v1alpha2` | Creates power off (deletion) and power cycle (in-place recovery) Jobs that reference the Hardware |
 
 `TinkerbellMachine` and `TinkerbellCluster` (and their templates) have `tasks`: `v1alpha2` Tasks,
 inline or by reference, each with optional `v1alpha2` boot options, which CAPT runs in a native
-Workflow exactly as written (see [Customize the provisioning template](QUICK-START.md#customize-the-provisioning-template)).
+Workflow (see [Customize the provisioning template](QUICK-START.md#customize-the-provisioning-template)).
+Their fields keep the shape of the fork's earlier `v1alpha2` (v0.28): CAPT's CRDs do not change
+with Tinkerbell's, and CAPT converts each entry when it creates the Workflow:
+
+- **Inline Tasks:** template paths of the earlier shape are rewritten to the current one with
+  Tinkerbell's own rewriter (`.workflow.spec.globals.templateMap.x` becomes
+  `.workflow.spec.vars.x`, `.hardware.spec.instance.userdata` becomes
+  `.hardware.spec.instance.userData`, also through `dig`, and so on). A path it cannot rewrite
+  is left as it is and reported in a `TaskTemplatePathsNotRewritten` event. `retries` and
+  `background` keep their meaning.
+- **Boot options:** `toggleNetboot` becomes the `EnabledDuringTask` netboot policy, `isoboot`
+  and `customboot` the matching boot methods. A customboot operation Tinkerbell has no
+  operation for is refused; a power `status` does nothing and is dropped.
+- **Task names:** each entry's `name` becomes the Workflow task's name, lower-cased and made a
+  unique DNS label.
+- **Referenced Tasks** (`taskRef` and the `capt-task-refs` annotation) are Tinkerbell objects,
+  written in Tinkerbell's current shape, and are run as they are. They must be in the
+  Workflow's namespace (the Hardware's): one outside it is refused with a
+  `TaskOutsideNamespace` event.
 `templateInline`, `templateRef` and the template override annotation are deprecated but keep
 working unchanged: the template is a `v1alpha1` Template definition, and `spec.bootOptions` keep
 their `v1alpha1` boot mode and customboot actions, which CAPT converts to `v1alpha2` itself.
@@ -97,11 +117,16 @@ See [How CAPT runs the template](QUICK-START.md#how-capt-runs-the-template).
 | v1alpha1 | v1alpha2 |
 |---|---|
 | `spec.disks[].device` | `spec.storageDevices[].name` |
-| `spec.userData` | `spec.instance.userdata` |
-| `spec.metadata.instance.id` (`device_1`, ISO URL) | `spec.instance.lookupID`, or `spec.agentID` when it is empty |
-| `spec.interfaces[0]` (node address, IPAM interface) | the primary interface: for Hardware created through `v1alpha1` its first interface with a MAC, otherwise the one `spec.agentID` names, otherwise the lowest MAC |
+| `spec.userData` | `spec.instance.userData` |
+| `spec.metadata.instance.id` (`device_1`, ISO URL, the Agent the Workflow runs on) | `spec.instance.lookupID`, or `spec.agent.id` when it is empty |
+| `spec.interfaces[0]` (node address, IPAM interface) | the primary interface: for Hardware created through `v1alpha1` its first interface with a MAC, otherwise the one `spec.agent.id` names, otherwise the lowest MAC |
 | `spec.interfaces[].dhcp.ip` `address`, `netmask`, `gateway` | `spec.networkInterfaces[<mac>].ipam.ipv4` (or `ipv6`) `address`, `prefix`, `gateway` |
-| `spec.bmcRef` | `spec.bmc.connection`, or for Hardware created through `v1alpha1` the `bmcRef` its conversion annotation keeps |
+| `spec.bmcRef` | `spec.bmc` (its `host`), or for Hardware created through `v1alpha1` the `bmcRef` its conversion annotation keeps |
+
+A Workflow task targeting a Hardware runs on that Hardware's `spec.agent.id`. Before it creates
+the Workflow, CAPT sets `spec.agent.id` to the Agent ID above when they differ, as a merge patch
+of that field alone, so the Workflow runs on the Agent the machine's `device_1` names, as it did
+before. When it replaces an existing value it records a `HardwareAgentChanged` warning.
 
 CAPT does not read any other `metadata.instance` field, and does not toggle netboot itself
 (Tinkerbell does, from the Workflow's boot options). Hardware created through `v1alpha1` keeps

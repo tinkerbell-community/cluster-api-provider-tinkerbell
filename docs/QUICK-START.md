@@ -87,19 +87,19 @@ CAPT validates the following fields on each Hardware object during provisioning:
 
 - `spec.networkInterfaces` — at least one interface must be defined
 - `spec.networkInterfaces[<mac>].ipam.ipv4.address` (or `ipam.ipv6.address`) — the primary
-  interface must have an IP address. The primary interface is the one `spec.agentID` names,
+  interface must have an IP address. The primary interface is the one `spec.agent.id` names,
   or the lowest MAC (for Hardware created as `v1alpha1`: its first interface, as before).
 - `spec.storageDevices` — at least one storage device must be defined
 
 CAPT also requires the following field (used but not explicitly validated at reconciliation time):
 
-- `spec.instance.lookupID` (or, when it is empty, `spec.agentID`) — must be set. CAPT maps this value to the `device_1` workflow variable, which identifies the Agent that runs every task of the Workflow. It is also used to construct per-hardware ISO URL paths when using ISO boot modes.
+- `spec.instance.lookupID` (or, when it is empty, `spec.agent.id`) — must be set. CAPT maps this value to the `device_1` workflow variable, and sets the Hardware's `spec.agent.id` to it before it creates the Workflow (recording a `HardwareAgentChanged` warning when that replaces another value), because every task of the Workflow runs on that Agent. It is also used to construct per-hardware ISO URL paths when using ISO boot modes.
 
-The `ipam.ipv4.hostname` field is optional but recommended.
+The `ipam.hostname` field is optional but recommended.
 The interface's `netboot` block and `labels` field are also optional. Labels are used
 for [hardware affinity](#select-your-hardware) matching.
 
-**NOTE:** If the Hardware has a BMC — `spec.bmc.connection`, or for Hardware created as
+**NOTE:** If the Hardware has a BMC — `spec.bmc.host`, or for Hardware created as
 `v1alpha1`, a `spec.bmcRef` to a bmc `Machine` — CAPT uses it for boot mode
 operations (netboot, ISO, custom) and for powering off the machine during
 deletion, with bmc Jobs that reference the Hardware. If the Hardware has **no** BMC,
@@ -117,8 +117,11 @@ metadata:
   labels:
     tinkerbell.org/role: worker
 spec:
-  agentID: "aa:bb:cc:dd:ee:ff"
-  arch: x86_64
+  agent:
+    id: "aa:bb:cc:dd:ee:ff"
+  platform:
+    arch: x86_64
+    # firmware: UEFI        # optional: UEFI or BIOS
   storageDevices:
     - name: /dev/sda
   instance:
@@ -129,22 +132,19 @@ spec:
         ipv4:
           leaseTimeSeconds: 86400
       ipam:
+        hostname: node-1
         ipv4:
           address: 192.168.1.10
-          prefix: "24"
+          prefix: 24
           gateway: 192.168.1.1
-          hostname: node-1
           nameservers:
             - 8.8.8.8
       netboot: {}
   # Optional: a BMC enables boot modes and power off on deletion.
   # bmc:
-  #   bootMode: UEFI
-  #   connection:
-  #     host: 192.168.1.100
-  #     credentialsRef:
-  #       name: node-1-bmc
-  #       namespace: tink-system
+  #   host: 192.168.1.100
+  #   credentialsSecretRef:
+  #     name: node-1-bmc    # a Secret in the Hardware's namespace
 ```
 
 **NOTE:** The `metadata.name` and the interface MACs must be unique across all Hardware objects.
@@ -274,13 +274,19 @@ one of:
   the machine and deleted with it. It cannot set `references`: those read other objects with the
   access Tinkerbell's Policy gives Tasks, so put them in a Task you manage and use `taskRef`.
 - `taskRef`: an existing Task you manage (`name`, optional `namespace`, defaulting to the
-  namespace the machine's Workflow is created in). CAPT never creates, changes or deletes it.
+  namespace the machine's Workflow is created in, the Hardware's). A Workflow can only run Tasks
+  in its own namespace, so a Task in any other is refused (`TaskOutsideNamespace`). CAPT never creates, changes or deletes it.
   It cannot be a Task CAPT created for a machine (one labelled `capt.tinkerbell.org/machine-name`),
   since CAPT deletes those with their machine (`TaskManagedByCAPT`).
 
 Inline Tasks and references can be mixed. CAPT creates one Workflow per machine that runs the
 entries in order on the machine's Hardware, so what you write maps one to one onto a `v1alpha2`
-Workflow. A list holds at most 32 entries.
+Workflow. The fields of `tasks` keep the shape of Tinkerbell's earlier `v1alpha2` (v0.28);
+CAPT converts each entry when it creates the Workflow, as
+[Compatibility](COMPATIBILITY.md#tinkerbell) describes. Template paths of that
+shape in inline Tasks keep working: CAPT rewrites them (and reports, as a
+`TaskTemplatePathsNotRewritten` event, any it cannot). Tasks you manage are Tinkerbell objects
+and use the current paths shown below. A list holds at most 32 entries.
 
 Here is an example that streams an OS image to disk, configures cloud-init for the
 Tinkerbell metadata service, and kexecs into the installed OS:
@@ -375,12 +381,12 @@ Tinkerbell renders the Tasks' Go templates with `v1alpha2` data when the Workflo
 |---|---|
 | `{{ (index .hardware.spec.storageDevices 0).name }}` | First disk device path (e.g. `/dev/sda`) |
 | `{{ formatPartition (index .hardware.spec.storageDevices 0).name N }}` | Nth partition of the first disk |
-| `{{ dig "spec" "instance" "userdata" "" .hardware }}` | The Hardware's user data, which CAPT sets to the machine's bootstrap data |
+| `{{ dig "spec" "instance" "userData" "" .hardware }}` | The Hardware's user data, which CAPT sets to the machine's bootstrap data |
 | `{{ .metadata_url }}` | The metadata URL Tinkerbell is configured with |
-| `{{ .workflow.spec.globals.templateMap.device_1 }}` | The machine's Agent ID (the Hardware's `spec.instance.lookupID`, or `spec.agentID`) |
+| `{{ .workflow.spec.vars.device_1 }}` | The machine's Agent ID (the Hardware's `spec.instance.lookupID`, or `spec.agent.id`) |
 
 Set `timeoutSeconds` on every action: Tinkerbell's agent (v0.28.6) gives an action without one
-no time at all, so it fails at once and the Workflow ends in `Timeout`.
+no time at all, so it fails at once and the Workflow fails with `TimedOut`.
 
 A Task does not name a worker: CAPT runs every entry on the machine's Hardware and Agent. If
 Tinkerbell cannot render a Task (for example, because it still uses `v1alpha1` syntax), CAPT
@@ -446,9 +452,9 @@ make each template task an entry with `taskInline`, and:
 | `global_timeout` | none; use each action's `timeoutSeconds` |
 | `{{ index .Hardware.Disks 0 }}` | `{{ (index .hardware.spec.storageDevices 0).name }}` |
 | `{{ formatPartition (index .Hardware.Disks 0) 3 }}` | `{{ formatPartition (index .hardware.spec.storageDevices 0).name 3 }}` |
-| `{{ .Hardware.UserData }}` | `{{ dig "spec" "instance" "userdata" "" .hardware }}` |
+| `{{ .Hardware.UserData }}` | `{{ dig "spec" "instance" "userData" "" .hardware }}` |
 | `{{ .Hardware.Metadata.Instance.ID }}` | `{{ dig "spec" "instance" "lookupID" "" .hardware }}` |
-| `{{ .device_1 }}` (as a value) | `{{ .workflow.spec.globals.templateMap.device_1 }}` |
+| `{{ .device_1 }}` (as a value) | `{{ .workflow.spec.vars.device_1 }}` |
 
 Leave the machine's `spec.bootOptions` where it is and set no `bootOptions` on the entries:
 that keeps today's behaviour, including the BMC check and the ISO URL rewrite. Move it onto the
@@ -518,14 +524,17 @@ Two template engines are involved, and each owns its own fields:
 | `hardware_namespace` | the Hardware's namespace, where the Workflow is created |
 
 Use `bootstrap_config_name` to name the machine's TalosConfig: it is the Machine's own pointer
-to its bootstrap config. Tasks can also read the variables as
-`{{ .workflow.spec.globals.templateMap.<variable> }}`.
+to its bootstrap config. CAPT also adds the variables, and `device_1`, to the Workflow's
+`spec.vars`, so Tasks can read them as `{{ .workflow.spec.vars.<variable> }}`. They take the
+place of a `vars` key of the same name, with a `VarsOverridden` warning.
 
 Rules:
 
 - **Namespace:** a reference must resolve into the machine's namespace; an empty `namespace`
   means it. Anything else is refused with a `ReferenceOutsideNamespace` event, and objects
-  outside any namespace can't be referenced.
+  outside any namespace can't be referenced. Tinkerbell looks a Workflow's references up in the
+  Workflow's own namespace, the Hardware's, so `references` also need the Hardware in the
+  machine's namespace; otherwise the machine stops with a `ReferencesUnsupported` event.
 - **Mistakes:** an unknown variable is rejected when the object is created. A reference whose
   name renders empty or invalid, such as `bootstrap_config_name` on a Machine without a
   bootstrap config, stops the machine with a `ReferenceNotRendered` event, before anything is
@@ -584,7 +593,7 @@ the values.
 ##### How CAPT runs the template
 
 This applies to the deprecated `templateInline`, `templateRef` and template override
-annotation only. A `tasks` list always runs natively, exactly as written.
+annotation only. A `tasks` list always runs natively.
 
 A `v1alpha2` Workflow runs Tasks, not a Template. For each machine CAPT converts the template
 the way Tinkerbell converts a `v1alpha1` Template (see Tinkerbell's
@@ -624,7 +633,7 @@ will not be applied to the machine.
 **`PROVIDER_ID` placeholder:** CAPT looks for the literal string `PROVIDER_ID` in the
 bootstrap cloud-config (from the CAPI `Machine`'s bootstrap `Secret`) and replaces it with
 the actual provider ID (`tinkerbell://<namespace>/<hardware-name>`) before writing the
-data to `Hardware.spec.instance.userdata` (`spec.userData` in `v1alpha1`). If you are using the default CAPI Kubeadm bootstrap
+data to `Hardware.spec.instance.userData` (`spec.userData` in `v1alpha1`). If you are using the default CAPI Kubeadm bootstrap
 provider, this is handled automatically and no action is needed. This is only relevant
 if you are using a custom (non-Kubeadm) bootstrap provider that generates its own
 cloud-config — in that case, include the literal string `PROVIDER_ID` wherever the
