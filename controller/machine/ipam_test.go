@@ -58,7 +58,7 @@ func ipamHardwareObject(macs ...string) *tinkv2.Hardware {
 	hw := &tinkv2.Hardware{ObjectMeta: metav1.ObjectMeta{Name: ipamHardware, Namespace: ipamNamespace}}
 	for i, mac := range macs {
 		if i == 0 {
-			hw.Spec.AgentID = mac
+			hw.Spec.Agent = &tinkv2.Agent{ID: mac}
 		}
 
 		if hw.Spec.NetworkInterfaces == nil {
@@ -72,7 +72,7 @@ func ipamHardwareObject(macs ...string) *tinkv2.Hardware {
 }
 
 // setIPv4 sets the IPv4 configuration of hw's interface mac.
-func setIPv4(hw *tinkv2.Hardware, mac string, ip *tinkv2.IP) {
+func setIPv4(hw *tinkv2.Hardware, mac string, ip *tinkv2.IPConfig) {
 	ni := hw.Spec.NetworkInterfaces[tinkv2.MAC(mac)]
 	if ni.IPAM == nil {
 		ni.IPAM = &tinkv2.IPAM{}
@@ -83,7 +83,7 @@ func setIPv4(hw *tinkv2.Hardware, mac string, ip *tinkv2.IP) {
 }
 
 // ipv4Of returns the IPv4 configuration of hw's interface mac, or nil.
-func ipv4Of(hw *tinkv2.Hardware, mac string) *tinkv2.IP {
+func ipv4Of(hw *tinkv2.Hardware, mac string) *tinkv2.IPConfig {
 	return interfaceAddress(hw.Spec.NetworkInterfaces[tinkv2.MAC(mac)], ipv4Family)
 }
 
@@ -114,7 +114,7 @@ func concurrentlyRenamedHardware(g Gomega, cl client.Client, hw *tinkv2.Hardware
 	g.Expect(cl.Get(context.Background(), client.ObjectKeyFromObject(hw), stale)).To(Succeed())
 
 	live := stale.DeepCopy()
-	setIPv4(live, ipamMAC, &tinkv2.IP{Hostname: ptr.To("renamed-concurrently")})
+	setIPv4(live, ipamMAC, &tinkv2.IPConfig{DomainSearchList: []string{"renamed-concurrently.example"}})
 	g.Expect(cl.Update(context.Background(), live)).To(Succeed())
 
 	return stale
@@ -287,15 +287,15 @@ func Test_prefixLength(t *testing.T) {
 	cases := map[string]struct {
 		prefix    int32
 		family    int
-		want      string
+		want      int32
 		expectErr bool
 	}{
-		"ipv4_slash_0":   {prefix: 0, family: ipv4Family, want: "0"},
-		"ipv4_slash_24":  {prefix: 24, family: ipv4Family, want: "24"},
-		"ipv4_slash_32":  {prefix: 32, family: ipv4Family, want: "32"},
+		"ipv4_slash_0":   {prefix: 0, family: ipv4Family, want: 0},
+		"ipv4_slash_24":  {prefix: 24, family: ipv4Family, want: 24},
+		"ipv4_slash_32":  {prefix: 32, family: ipv4Family, want: 32},
 		"ipv4_slash_33":  {prefix: 33, family: ipv4Family, expectErr: true},
-		"ipv6_slash_64":  {prefix: 64, family: ipv6Family, want: "64"},
-		"ipv6_slash_128": {prefix: 128, family: ipv6Family, want: "128"},
+		"ipv6_slash_64":  {prefix: 64, family: ipv6Family, want: 64},
+		"ipv6_slash_128": {prefix: 128, family: ipv6Family, want: 128},
 		"ipv6_slash_129": {prefix: 129, family: ipv6Family, expectErr: true},
 		"negative":       {prefix: -1, family: ipv4Family, expectErr: true},
 	}
@@ -329,7 +329,7 @@ func Test_hardwareAddressFromIPAddress(t *testing.T) {
 			Address: "10.1.40.32", Prefix: ptr.To[int32](24), Gateway: "10.1.40.1",
 		}})
 		g.Expect(err).NotTo(HaveOccurred())
-		g.Expect(got).To(Equal(&hardwareAddress{family: ipv4Family, address: "10.1.40.32", prefix: "24", gateway: "10.1.40.1"}))
+		g.Expect(got).To(Equal(&hardwareAddress{family: ipv4Family, address: "10.1.40.32", prefix: 24, gateway: "10.1.40.1"}))
 	})
 
 	t.Run("ipv6_is_family_6", func(t *testing.T) {
@@ -340,7 +340,7 @@ func Test_hardwareAddressFromIPAddress(t *testing.T) {
 			Address: "2001:db8::10", Prefix: ptr.To[int32](64), Gateway: "2001:db8::1",
 		}})
 		g.Expect(err).NotTo(HaveOccurred())
-		g.Expect(got).To(Equal(&hardwareAddress{family: ipv6Family, address: "2001:db8::10", prefix: "64", gateway: "2001:db8::1"}))
+		g.Expect(got).To(Equal(&hardwareAddress{family: ipv6Family, address: "2001:db8::10", prefix: 64, gateway: "2001:db8::1"}))
 	})
 
 	t.Run("ipv6_without_prefix_is_accepted", func(t *testing.T) {
@@ -377,7 +377,7 @@ func Test_primaryInterfaceMAC(t *testing.T) {
 		g := NewWithT(t)
 
 		hw := &tinkv2.Hardware{Spec: tinkv2.HardwareSpec{
-			AgentID: "AA:BB:CC:DD:EE:FF",
+			Agent: &tinkv2.Agent{ID: "AA:BB:CC:DD:EE:FF"},
 			NetworkInterfaces: tinkv2.NetworkInterfaces{
 				"aa:bb:cc:dd:ee:ff": {},
 				"11:22:33:44:55:66": {},
@@ -394,7 +394,7 @@ func Test_primaryInterfaceMAC(t *testing.T) {
 		g := NewWithT(t)
 
 		hw := &tinkv2.Hardware{Spec: tinkv2.HardwareSpec{
-			AgentID: "not-a-mac",
+			Agent: &tinkv2.Agent{ID: "not-a-mac"},
 			NetworkInterfaces: tinkv2.NetworkInterfaces{
 				"aa:bb:cc:dd:ee:ff": {},
 				"11:22:33:44:55:66": {},
@@ -495,7 +495,7 @@ func Test_reconcileIPAM_writes_the_address_to_the_interface_matching_the_claim_m
 
 	g.Expect(scope.reconcileIPAM(hw)).To(Succeed())
 
-	want := &tinkv2.IP{Address: "10.1.40.32", Prefix: "24", Gateway: "10.1.40.1"}
+	want := &tinkv2.IPConfig{Address: "10.1.40.32", Prefix: 24, Gateway: "10.1.40.1"}
 
 	persisted := &tinkv2.Hardware{}
 	g.Expect(cl.Get(context.Background(), client.ObjectKeyFromObject(hw), persisted)).To(Succeed())
@@ -519,10 +519,10 @@ func Test_reconcileIPAM_writes_only_the_address_prefix_and_gateway(t *testing.T)
 	hw := ipamHardwareObject(ipamMAC)
 	ni := hw.Spec.NetworkInterfaces[ipamMAC]
 	ni.IPAM = &tinkv2.IPAM{
-		IPv4: &tinkv2.IP{Address: "192.0.2.10", Prefix: "16", Hostname: ptr.To("node-1"), Nameservers: []tinkv2.Nameserver{"1.1.1.1"}},
-		IPv6: &tinkv2.IP{Address: "2001:db8::10", Prefix: "64"},
+		IPv4: &tinkv2.IPConfig{Address: "192.0.2.10", Prefix: 16, DomainSearchList: []string{"example.com"}, Nameservers: []tinkv2.Nameserver{"1.1.1.1"}},
+		IPv6: &tinkv2.IPConfig{Address: "2001:db8::10", Prefix: 64},
 	}
-	ni.Netboot = &tinkv2.Netboot{Disabled: true}
+	ni.Netboot = &tinkv2.Netboot{Disabled: ptr.To(true)}
 	hw.Spec.NetworkInterfaces[ipamMAC] = ni
 	claim, address := boundClaim(machine, hw, ipamMAC)
 	scope, cl := ipamScope(g, machine, hw, claim, address)
@@ -533,12 +533,12 @@ func Test_reconcileIPAM_writes_only_the_address_prefix_and_gateway(t *testing.T)
 	g.Expect(cl.Get(context.Background(), client.ObjectKeyFromObject(hw), persisted)).To(Succeed())
 
 	got := persisted.Spec.NetworkInterfaces[ipamMAC]
-	g.Expect(got.IPAM.IPv4).To(Equal(&tinkv2.IP{
-		Address: "10.1.40.32", Prefix: "24", Gateway: "10.1.40.1",
-		Hostname: ptr.To("node-1"), Nameservers: []tinkv2.Nameserver{"1.1.1.1"},
+	g.Expect(got.IPAM.IPv4).To(Equal(&tinkv2.IPConfig{
+		Address: "10.1.40.32", Prefix: 24, Gateway: "10.1.40.1",
+		DomainSearchList: []string{"example.com"}, Nameservers: []tinkv2.Nameserver{"1.1.1.1"},
 	}))
-	g.Expect(got.IPAM.IPv6).To(Equal(&tinkv2.IP{Address: "2001:db8::10", Prefix: "64"}), "the other family is not CAPT's")
-	g.Expect(got.Netboot).To(Equal(&tinkv2.Netboot{Disabled: true}))
+	g.Expect(got.IPAM.IPv6).To(Equal(&tinkv2.IPConfig{Address: "2001:db8::10", Prefix: 64}), "the other family is not CAPT's")
+	g.Expect(got.Netboot).To(Equal(&tinkv2.Netboot{Disabled: ptr.To(true)}))
 }
 
 func Test_reconcileIPAM_writes_an_ipv6_address_to_ipv6(t *testing.T) {
@@ -556,7 +556,7 @@ func Test_reconcileIPAM_writes_an_ipv6_address_to_ipv6(t *testing.T) {
 	persisted := &tinkv2.Hardware{}
 	g.Expect(cl.Get(context.Background(), client.ObjectKeyFromObject(hw), persisted)).To(Succeed())
 	g.Expect(persisted.Spec.NetworkInterfaces[ipamMAC].IPAM).To(Equal(&tinkv2.IPAM{
-		IPv6: &tinkv2.IP{Address: "2001:db8::32", Prefix: "64", Gateway: "2001:db8::1"},
+		IPv6: &tinkv2.IPConfig{Address: "2001:db8::32", Prefix: 64, Gateway: "2001:db8::1"},
 	}))
 }
 
@@ -566,7 +566,7 @@ func Test_reconcileIPAM_does_not_rewrite_a_correct_reservation(t *testing.T) {
 
 	machine := ipamMachine()
 	hw := ipamHardwareObject(ipamMAC)
-	setIPv4(hw, ipamMAC, &tinkv2.IP{Address: "10.1.40.32", Prefix: "24", Gateway: "10.1.40.1"})
+	setIPv4(hw, ipamMAC, &tinkv2.IPConfig{Address: "10.1.40.32", Prefix: 24, Gateway: "10.1.40.1"})
 	claim, address := boundClaim(machine, hw, ipamMAC)
 	scope, cl := ipamScope(g, machine, hw, claim, address)
 
@@ -675,9 +675,9 @@ func Test_releaseHardware_clears_the_ipam_reservation_by_mac(t *testing.T) {
 
 	machine := ipamMachine()
 	hw := ipamHardwareObject(ipamOtherMAC, ipamMAC)
-	static := &tinkv2.IP{Address: "192.0.2.1", Prefix: "24"}
+	static := &tinkv2.IPConfig{Address: "192.0.2.1", Prefix: 24}
 	setIPv4(hw, ipamOtherMAC, static)
-	setIPv4(hw, ipamMAC, &tinkv2.IP{Address: "10.1.40.32", Prefix: "24", Gateway: "10.1.40.1"})
+	setIPv4(hw, ipamMAC, &tinkv2.IPConfig{Address: "10.1.40.32", Prefix: 24, Gateway: "10.1.40.1"})
 	claim, address := boundClaim(machine, hw, ipamMAC)
 	scope, cl := ipamScope(g, machine, hw, claim, address)
 
@@ -699,8 +699,10 @@ func Test_releaseHardware_clears_only_what_ipam_wrote(t *testing.T) {
 	hw := ipamHardwareObject(ipamMAC)
 	ni := hw.Spec.NetworkInterfaces[ipamMAC]
 	ni.IPAM = &tinkv2.IPAM{
-		IPv4: &tinkv2.IP{Address: "10.1.40.32", Prefix: "24", Gateway: "10.1.40.1", Hostname: ptr.To("node-1")},
-		IPv6: &tinkv2.IP{Address: "2001:db8::10", Prefix: "64"},
+		Hostname: ptr.To("node-1"),
+		VLANID:   ptr.To[int32](40),
+		IPv4:     &tinkv2.IPConfig{Address: "10.1.40.32", Prefix: 24, Gateway: "10.1.40.1"},
+		IPv6:     &tinkv2.IPConfig{Address: "2001:db8::10", Prefix: 64},
 	}
 	hw.Spec.NetworkInterfaces[ipamMAC] = ni
 	claim, address := boundClaim(machine, hw, ipamMAC)
@@ -711,9 +713,10 @@ func Test_releaseHardware_clears_only_what_ipam_wrote(t *testing.T) {
 	persisted := &tinkv2.Hardware{}
 	g.Expect(cl.Get(context.Background(), client.ObjectKeyFromObject(hw), persisted)).To(Succeed())
 	g.Expect(persisted.Spec.NetworkInterfaces[ipamMAC].IPAM).To(Equal(&tinkv2.IPAM{
-		IPv4: &tinkv2.IP{Hostname: ptr.To("node-1")},
-		IPv6: &tinkv2.IP{Address: "2001:db8::10", Prefix: "64"},
-	}))
+		Hostname: ptr.To("node-1"),
+		VLANID:   ptr.To[int32](40),
+		IPv6:     &tinkv2.IPConfig{Address: "2001:db8::10", Prefix: 64},
+	}), "the interface's hostname and VLAN ID are not CAPT's")
 }
 
 func Test_releaseHardware_falls_back_to_the_primary_interface_when_the_claim_is_gone(t *testing.T) {
@@ -722,7 +725,7 @@ func Test_releaseHardware_falls_back_to_the_primary_interface_when_the_claim_is_
 
 	machine := ipamMachine()
 	hw := ipamHardwareObject(ipamMAC)
-	setIPv4(hw, ipamMAC, &tinkv2.IP{Address: "10.1.40.32", Prefix: "24"})
+	setIPv4(hw, ipamMAC, &tinkv2.IPConfig{Address: "10.1.40.32", Prefix: 24})
 	scope, cl := ipamScope(g, machine, hw)
 
 	g.Expect(scope.releaseHardware(hw)).To(Succeed())
@@ -739,7 +742,7 @@ func Test_releaseHardware_keeps_the_reservation_without_a_pool(t *testing.T) {
 	machine := ipamMachine()
 	machine.Spec.AddressFromPool = nil
 	hw := ipamHardwareObject(ipamMAC)
-	static := &tinkv2.IP{Address: "10.1.40.32", Prefix: "24"}
+	static := &tinkv2.IPConfig{Address: "10.1.40.32", Prefix: 24}
 	setIPv4(hw, ipamMAC, static)
 	scope, cl := ipamScope(g, machine, hw)
 
@@ -774,12 +777,12 @@ func Test_ensureHardwareAddress_refuses_to_overwrite_a_concurrent_interfaces_wri
 	scope, cl := ipamScope(g, machine, hw)
 	stale := concurrentlyRenamedHardware(g, cl, hw)
 
-	err := scope.ensureHardwareAddress(stale, ipamMAC, &hardwareAddress{family: ipv4Family, address: "10.1.40.32", prefix: "24"})
+	err := scope.ensureHardwareAddress(stale, ipamMAC, &hardwareAddress{family: ipv4Family, address: "10.1.40.32", prefix: 24})
 	g.Expect(err).To(MatchError(errHardwareClaimRequeue), "a lost race must requeue, not clobber")
 
 	persisted := &tinkv2.Hardware{}
 	g.Expect(cl.Get(context.Background(), client.ObjectKeyFromObject(hw), persisted)).To(Succeed())
-	g.Expect(ipv4Of(persisted, ipamMAC)).To(Equal(&tinkv2.IP{Hostname: ptr.To("renamed-concurrently")}),
+	g.Expect(ipv4Of(persisted, ipamMAC)).To(Equal(&tinkv2.IPConfig{DomainSearchList: []string{"renamed-concurrently.example"}}),
 		"the concurrent write must survive, and nothing from the stale copy may have been applied")
 }
 
@@ -797,7 +800,7 @@ func Test_releaseHardware_refuses_to_overwrite_a_concurrent_interfaces_write(t *
 
 	persisted := &tinkv2.Hardware{}
 	g.Expect(cl.Get(context.Background(), client.ObjectKeyFromObject(hw), persisted)).To(Succeed())
-	g.Expect(ipv4Of(persisted, ipamMAC)).To(Equal(&tinkv2.IP{Hostname: ptr.To("renamed-concurrently")}), "the concurrent write must survive")
+	g.Expect(ipv4Of(persisted, ipamMAC)).To(Equal(&tinkv2.IPConfig{DomainSearchList: []string{"renamed-concurrently.example"}}), "the concurrent write must survive")
 	g.Expect(persisted.Labels).To(HaveKey(HardwareOwnerNameLabel), "nothing from the stale copy may have been applied")
 }
 
@@ -895,8 +898,8 @@ func Test_releaseHardware_ignores_the_mac_recorded_on_a_foreign_claim(t *testing
 
 	machine := ipamMachine()
 	hw := ipamHardwareObject(ipamMAC, ipamOtherMAC)
-	setIPv4(hw, ipamMAC, &tinkv2.IP{Address: "10.1.40.32", Prefix: "24"})
-	foreign := &tinkv2.IP{Address: "10.1.40.33", Prefix: "24"}
+	setIPv4(hw, ipamMAC, &tinkv2.IPConfig{Address: "10.1.40.32", Prefix: 24})
+	foreign := &tinkv2.IPConfig{Address: "10.1.40.33", Prefix: 24}
 	setIPv4(hw, ipamOtherMAC, foreign)
 	other := ipamMachine()
 	other.UID = ipamOtherMachineUID

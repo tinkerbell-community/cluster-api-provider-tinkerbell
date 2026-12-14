@@ -294,17 +294,17 @@ func Test_hardwareIP(t *testing.T) {
 	}{
 		"the_ipv4_address_of_the_primary_interface": {
 			hw: &tinkv2.Hardware{Spec: tinkv2.HardwareSpec{
-				AgentID: "52:54:00:00:00:02",
+				Agent: &tinkv2.Agent{ID: "52:54:00:00:00:02"},
 				NetworkInterfaces: tinkv2.NetworkInterfaces{
-					"52:54:00:00:00:01": {IPAM: &tinkv2.IPAM{IPv4: &tinkv2.IP{Address: "192.0.2.1"}}},
-					"52:54:00:00:00:02": {IPAM: &tinkv2.IPAM{IPv4: &tinkv2.IP{Address: "192.0.2.2"}}},
+					"52:54:00:00:00:01": {IPAM: &tinkv2.IPAM{IPv4: &tinkv2.IPConfig{Address: "192.0.2.1"}}},
+					"52:54:00:00:00:02": {IPAM: &tinkv2.IPAM{IPv4: &tinkv2.IPConfig{Address: "192.0.2.2"}}},
 				},
 			}},
 			want: "192.0.2.2",
 		},
 		"the_ipv6_address_when_there_is_no_ipv4_one": {
 			hw: &tinkv2.Hardware{Spec: tinkv2.HardwareSpec{NetworkInterfaces: tinkv2.NetworkInterfaces{
-				"52:54:00:00:00:01": {IPAM: &tinkv2.IPAM{IPv4: &tinkv2.IP{Hostname: ptr.To("node")}, IPv6: &tinkv2.IP{Address: "2001:db8::1"}}},
+				"52:54:00:00:00:01": {IPAM: &tinkv2.IPAM{IPv4: &tinkv2.IPConfig{DomainSearchList: []string{"example.com"}}, IPv6: &tinkv2.IPConfig{Address: "2001:db8::1"}}},
 			}}},
 			want: "2001:db8::1",
 		},
@@ -320,7 +320,7 @@ func Test_hardwareIP(t *testing.T) {
 		},
 		"no_address": {
 			hw: &tinkv2.Hardware{Spec: tinkv2.HardwareSpec{NetworkInterfaces: tinkv2.NetworkInterfaces{
-				"52:54:00:00:00:01": {IPAM: &tinkv2.IPAM{IPv4: &tinkv2.IP{Gateway: "192.0.2.254"}}},
+				"52:54:00:00:00:01": {IPAM: &tinkv2.IPAM{IPv4: &tinkv2.IPConfig{Gateway: "192.0.2.254"}}},
 			}}},
 			wantErr: ErrHardwareFirstInterfaceDHCPMissingIP,
 		},
@@ -364,13 +364,13 @@ func Test_hasBMC(t *testing.T) {
 		want bool
 	}{
 		"a_bmc_connection": {
-			hw: &tinkv2.Hardware{Spec: tinkv2.HardwareSpec{BMC: &tinkv2.BMC{
-				Connection: &rufiov2.Connection{Host: "10.0.0.10"},
+			hw: &tinkv2.Hardware{Spec: tinkv2.HardwareSpec{BMC: &tinkv2.HardwareBMC{
+				Connection: rufiov2.Connection{Host: "10.0.0.10"},
 			}}},
 			want: true,
 		},
 		"a_bmc_without_a_connection": {
-			hw: &tinkv2.Hardware{Spec: tinkv2.HardwareSpec{BMC: &tinkv2.BMC{BootMode: tinkv2.FirmwareModeUEFI}}},
+			hw: &tinkv2.Hardware{Spec: tinkv2.HardwareSpec{BMC: &tinkv2.HardwareBMC{Jobs: &tinkv2.BMCJobs{Disabled: ptr.To(true)}}}},
 		},
 		"a_v1alpha1_bmc_ref": {
 			hw:   fromV1Alpha1(tinkv1.HardwareSpec{BMCRef: &corev1.TypedLocalObjectReference{Kind: "Machine", Name: "bmc-1"}}),

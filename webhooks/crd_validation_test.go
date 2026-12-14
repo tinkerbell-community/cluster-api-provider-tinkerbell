@@ -24,7 +24,6 @@ import (
 	"testing"
 
 	. "github.com/onsi/gomega" //nolint:revive // one day we will remove gomega
-	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -42,7 +41,7 @@ const (
 func inlineEntry(name string) v1beta2.MachineTask {
 	return v1beta2.MachineTask{
 		Name:       name,
-		TaskInline: &tinkv2.TaskSpec{Actions: []tinkv2.Action{{Name: "a", Image: "alpine"}}},
+		TaskInline: &v1beta2.TaskSpec{Actions: []v1beta2.TaskAction{{Name: "a", Image: "alpine"}}},
 	}
 }
 
@@ -132,13 +131,13 @@ type rejectedObject struct {
 
 func rejectedObjects() []rejectedObject {
 	bootISO := inlineEntry("a")
-	bootISO.BootOptions = &tinkv2.BootOptions{BootMode: "iso"}
+	bootISO.BootOptions = &v1beta2.TaskBootOptions{BootMode: "iso"}
 
 	both := inlineEntry("a")
 	both.TaskRef = &v1beta2.TaskRef{Name: "shared"}
 
 	withRefs := inlineEntry("a")
-	withRefs.TaskInline.References = map[string]tinkv2.Reference{"secret": {Name: "s", Resource: "secrets", Version: "v1"}}
+	withRefs.TaskInline.References = map[string]v1beta2.TaskReference{"secret": {Name: "s", Resource: "secrets", Version: "v1"}}
 
 	return append(referenceRejections(), []rejectedObject{
 		{

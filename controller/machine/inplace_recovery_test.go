@@ -93,9 +93,9 @@ func newRecoveryScope(t *testing.T, updating bool, staleFor time.Duration, attem
 
 	hw := &tinkv2.Hardware{
 		ObjectMeta: metav1.ObjectMeta{Name: "hw-1", Namespace: "default"},
-		Spec: tinkv2.HardwareSpec{BMC: &tinkv2.BMC{Connection: &rufiov2.Connection{
-			Host:           "10.0.0.10",
-			CredentialsRef: rufiov2.SimpleReference{Name: "bmc-1-auth", Namespace: "default"},
+		Spec: tinkv2.HardwareSpec{BMC: &tinkv2.HardwareBMC{Connection: rufiov2.Connection{
+			Host:                 "10.0.0.10",
+			CredentialsSecretRef: &rufiov2.CredentialsSecretReference{Name: "bmc-1-auth"},
 		}}},
 	}
 
@@ -185,10 +185,10 @@ func TestInPlaceRecovery_PowerCyclesStalledMachine(t *testing.T) {
 	}
 
 	want := rufiov2.JobSpec{
-		HardwareRef: &rufiov2.SimpleReference{Name: "hw-1", Namespace: "default"},
-		Operations: []rufiov2.Operations{
-			{PowerAction: ptr.To(rufiov2.PowerActionHardOff)},
-			{PowerAction: ptr.To(rufiov2.PowerActionOn)},
+		HardwareRef: &rufiov2.SimpleReference{Name: "hw-1"},
+		Operations: []rufiov2.Operation{
+			{Power: ptr.To(rufiov2.PowerOperationOff)},
+			{Power: ptr.To(rufiov2.PowerOperationOn)},
 		},
 	}
 	if diff := cmp.Diff(want, job.Spec); diff != "" {
@@ -276,7 +276,7 @@ func TestInPlaceRecovery_PowerCyclesHardwareWithAV1Alpha1BMCRef(t *testing.T) {
 		t.Fatal("expected a power cycle job for Hardware whose BMC is a v1alpha1 bmc Machine")
 	}
 
-	if diff := cmp.Diff(&rufiov2.SimpleReference{Name: "hw-1", Namespace: "default"}, job.Spec.HardwareRef); diff != "" {
+	if diff := cmp.Diff(&rufiov2.SimpleReference{Name: "hw-1"}, job.Spec.HardwareRef); diff != "" {
 		t.Errorf("the Job must reference the Hardware (-want +got):\n%s", diff)
 	}
 }

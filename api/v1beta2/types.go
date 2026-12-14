@@ -17,7 +17,6 @@ limitations under the License.
 package v1beta2
 
 import (
-	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 )
 
@@ -48,7 +47,7 @@ type MachineTask struct {
 	// manage and use TaskRef. Mutually exclusive with TaskRef.
 	//
 	// +optional
-	TaskInline *tinkv2.TaskSpec `json:"taskInline,omitempty"`
+	TaskInline *TaskSpec `json:"taskInline,omitempty"`
 
 	// BootOptions are applied around this Task, as in a task of a v1alpha2 Workflow: the
 	// boot mode and netboot toggle before it, and netboot off, ISO eject and customboot post
@@ -58,7 +57,7 @@ type MachineTask struct {
 	// spec.bootOptions, with netboot toggled.
 	//
 	// +optional
-	BootOptions *tinkv2.BootOptions `json:"bootOptions,omitempty"`
+	BootOptions *TaskBootOptions `json:"bootOptions,omitempty"`
 }
 
 // TaskRef references an existing Tinkerbell Task.

@@ -203,7 +203,7 @@ func validHardware(name, uuid, ip string, options ...testOptions) *tinkv2.Hardwa
 			NetworkInterfaces: tinkv2.NetworkInterfaces{
 				hardwareMAC: {
 					IPAM: &tinkv2.IPAM{
-						IPv4: &tinkv2.IP{
+						IPv4: &tinkv2.IPConfig{
 							Address: ip,
 						},
 					},
@@ -264,20 +264,20 @@ func validWorkflow(name, namespace string) *tinkv2.Workflow {
 			Annotations: map[string]string{conversion.AnnotationTemplate: name},
 		},
 		Status: tinkv2.WorkflowStatus{
-			Metadata: tinkv2.WorkflowMetadata{
-				Workflow: tinkv2.Metadata{State: tinkv2.StateSuccess},
-			},
-			RenderedTasks: []tinkv2.TaskWithMetadata{
-				{
-					Name: name,
-					Actions: []tinkv2.ActionWithMetadata{
-						{
-							Action:   tinkv2.Action{Name: name},
-							Metadata: tinkv2.Metadata{State: tinkv2.StateSuccess},
-						},
-					},
-				},
-			},
+			StartTime: &metav1.Time{},
+			Conditions: []metav1.Condition{{
+				Type:   tinkv2.WorkflowConditionSucceeded,
+				Status: metav1.ConditionTrue,
+				Reason: tinkv2.ReasonSucceeded,
+			}},
+			Tasks: []tinkv2.WorkflowTaskStatus{{
+				Name:  name,
+				State: tinkv2.WorkflowTaskStateSucceeded,
+				Actions: []tinkv2.ActionStatus{{
+					Action: tinkv2.Action{Name: name},
+					State:  tinkv2.ActionStateSucceeded,
+				}},
+			}},
 		},
 	}
 }
@@ -302,7 +302,7 @@ func expectNativeWorkflow(g Gomega, cl client.Client, data string) {
 		task := &tinkv2.Task{}
 		g.Expect(cl.Get(ctx, client.ObjectKeyFromObject(&want[i]), task)).To(Succeed(), "Expected Task %s to be created", want[i].Name)
 		g.Expect(task.Spec).To(Equal(want[i].Spec), "Task %s, diff: %s", task.Name, cmp.Diff(want[i].Spec, task.Spec))
-		g.Expect(workflow.Spec.Tasks[i].TaskRef).To(Equal(tinkv2.SimpleReference{Name: task.Name, Namespace: task.Namespace}))
+		g.Expect(workflow.Spec.Tasks[i].TaskRef).To(Equal(&tinkv2.SimpleReference{Name: task.Name}))
 	}
 
 	g.Expect(apierrors.IsNotFound(cl.Get(ctx, key, &tinkv1.Template{}))).To(BeTrue(), "Expected no Template for a template that converts")
@@ -844,7 +844,7 @@ func Test_Machine_reconciliation_when_machine_is_scheduled_for_removal_it(t *tes
 
 	claimedHardware := &tinkv2.Hardware{}
 	g.Expect(client.Get(ctx, types.NamespacedName{Name: hardwareName, Namespace: clusterNamespace}, claimedHardware)).To(Succeed())
-	g.Expect(claimedHardware.Spec.Instance.Userdata).NotTo(BeNil(),
+	g.Expect(claimedHardware.Spec.Instance.UserData).NotTo(BeNil(),
 		"claiming the hardware should have written user data; without it the release assertions below are vacuous")
 
 	g.Expect(client.Delete(ctx, updatedMachine)).To(Succeed())
@@ -880,7 +880,7 @@ func Test_Machine_reconciliation_when_machine_is_scheduled_for_removal_it(t *tes
 		t.Parallel()
 		g := NewWithT(t)
 
-		g.Expect(updatedHardware.Spec.Instance.Userdata).To(BeNil(),
+		g.Expect(updatedHardware.Spec.Instance.UserData).To(BeNil(),
 			"released hardware must not keep the machine configuration; Tootles would serve it to the next netboot")
 	})
 }
@@ -2183,7 +2183,7 @@ func Test_Machine_reconciliation_with_ipam_pool(t *testing.T) {
 
 		updatedHardware := &tinkv2.Hardware{}
 		g.Expect(client.Get(ctx, types.NamespacedName{Name: hardwareName, Namespace: clusterNamespace}, updatedHardware)).To(Succeed())
-		g.Expect(updatedHardware.Spec.NetworkInterfaces[mac].IPAM).To(Equal(&tinkv2.IPAM{IPv4: &tinkv2.IP{Address: address, Prefix: "24", Gateway: "10.1.40.1"}}))
+		g.Expect(updatedHardware.Spec.NetworkInterfaces[mac].IPAM).To(Equal(&tinkv2.IPAM{IPv4: &tinkv2.IPConfig{Address: address, Prefix: 24, Gateway: "10.1.40.1"}}))
 	})
 
 	t.Run("reports_the_address_and_condition", func(t *testing.T) {

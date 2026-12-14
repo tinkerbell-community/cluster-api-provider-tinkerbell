@@ -15,31 +15,29 @@ import (
 // The Job references the Hardware rather than carrying a connection: Rufio resolves the BMC
 // from it, whether the Hardware has its own spec.bmc.connection or, for Hardware created
 // through v1alpha1, a bmcRef to a deprecated bmc Machine (see hasBMC).
-func (scope *machineReconcileScope) newBMCJob(name string, hw *tinkv2.Hardware, operations ...rufiov2.Operations) *rufiov2.Job {
+func (scope *machineReconcileScope) newBMCJob(name string, hw *tinkv2.Hardware, operations ...rufiov2.Operation) *rufiov2.Job {
 	return &rufiov2.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
 			Namespace: scope.tinkerbellNamespace(),
 		},
 		Spec: rufiov2.JobSpec{
-			HardwareRef: &rufiov2.SimpleReference{
-				Name:      hw.Name,
-				Namespace: hw.Namespace,
-			},
-			Operations: operations,
+			// A Job reads the Hardware in its own namespace, which is the Hardware's.
+			HardwareRef: &rufiov2.SimpleReference{Name: hw.Name},
+			Operations:  operations,
 		},
 	}
 }
 
-// powerAction returns the bmc operation that runs action.
-func powerAction(action rufiov2.PowerAction) rufiov2.Operations {
-	return rufiov2.Operations{PowerAction: &action}
+// powerOperation returns the bmc operation that sets the power state to power.
+func powerOperation(power rufiov2.PowerOperation) rufiov2.Operation {
+	return rufiov2.Operation{Power: &power}
 }
 
 // createPowerOffJob creates a BMCJob object with the required tasks for hardware power off.
 func (scope *machineReconcileScope) createPowerOffJob(hw *tinkv2.Hardware) error {
 	bmcJob := scope.newBMCJob(fmt.Sprintf("%s-poweroff", scope.tinkerbellMachine.Name), hw,
-		powerAction(rufiov2.PowerActionHardOff))
+		powerOperation(rufiov2.PowerOperationOff))
 
 	if err := scope.setResourceOwnership(bmcJob); err != nil {
 		return fmt.Errorf("setting BMCJob ownership: %w", err)

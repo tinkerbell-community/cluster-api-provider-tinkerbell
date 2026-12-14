@@ -126,7 +126,7 @@ func validHardware(name, uuid, ip string, options ...testOptions) *tinkv2.Hardwa
 			NetworkInterfaces: tinkv2.NetworkInterfaces{
 				"52:54:00:00:00:01": {
 					IPAM: &tinkv2.IPAM{
-						IPv4: &tinkv2.IP{
+						IPv4: &tinkv2.IPConfig{
 							Address: ip,
 						},
 					},

@@ -144,7 +144,7 @@ spec:
                                         These operations will be run only if all the associated Task Actions complete successfully.
                                       items:
                                         description: |-
-                                          Operations defines the operations that can be performed against a BMC.
+                                          BMCOperations defines the operations that can be performed against a BMC.
                                           Only a single field in the struct should be defined at any given time
                                           as only one operation can be performed at a time.
                                           For example either PowerAction or BootDevice.
@@ -270,7 +270,7 @@ spec:
                                         In most cases these operations should get a machine into a state where a Tink Agent is running.
                                       items:
                                         description: |-
-                                          Operations defines the operations that can be performed against a BMC.
+                                          BMCOperations defines the operations that can be performed against a BMC.
                                           Only a single field in the struct should be defined at any given time
                                           as only one operation can be performed at a time.
                                           For example either PowerAction or BootDevice.
@@ -427,7 +427,7 @@ spec:
                                   description: Actions are the list of individual
                                     Actions that are part of this Task.
                                   items:
-                                    description: Action represents a Task Action.
+                                    description: TaskAction represents a Task Action.
                                     properties:
                                       args:
                                         description: Args are a set of arguments to
@@ -509,7 +509,7 @@ spec:
                                         description: Volumes defines the volumes that
                                           will be mounted into the container.
                                         items:
-                                          description: "Volume is a specification
+                                          description: "TaskVolume is a specification
                                             for mounting a location on a Host into
                                             an Action container.\nVolumes take the
                                             form {SRC-VOLUME-NAME | SRC-HOST-DIR}:TGT-CONTAINER-DIR:OPTIONS.\nWhen
@@ -534,7 +534,7 @@ spec:
                                   type: object
                                 references:
                                   additionalProperties:
-                                    description: Reference identifies a Kubernetes
+                                    description: TaskReference identifies a Kubernetes
                                       object, of any kind, whose contents are made
                                       available to templating.
                                     properties:
@@ -595,9 +595,10 @@ spec:
                                   description: Volumes defined here are added to all
                                     Actions in the Task.
                                   items:
-                                    description: "Volume is a specification for mounting
-                                      a location on a Host into an Action container.\nVolumes
-                                      take the form {SRC-VOLUME-NAME | SRC-HOST-DIR}:TGT-CONTAINER-DIR:OPTIONS.\nWhen
+                                    description: "TaskVolume is a specification for
+                                      mounting a location on a Host into an Action
+                                      container.\nVolumes take the form {SRC-VOLUME-NAME
+                                      | SRC-HOST-DIR}:TGT-CONTAINER-DIR:OPTIONS.\nWhen
                                       specifying a VOLUME-NAME that does not exist
                                       it will be created for you.\nExamples:\n\nRead-only
                                       bind mount bound to /data\n\n\t/etc/data:/data:ro\n\nWritable

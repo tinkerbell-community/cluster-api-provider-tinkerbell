@@ -113,8 +113,8 @@ func inPlaceUpdateStartedAt(machine *clusterv1.Machine) time.Time {
 // createPowerCycleJob issues a hard power cycle through Rufio.
 func (scope *machineReconcileScope) createPowerCycleJob(hw *tinkv2.Hardware) error {
 	job := scope.newBMCJob(fmt.Sprintf("%s-inplace-recovery", scope.tinkerbellMachine.Name), hw,
-		powerAction(rufiov2.PowerActionHardOff),
-		powerAction(rufiov2.PowerActionOn),
+		powerOperation(rufiov2.PowerOperationOff),
+		powerOperation(rufiov2.PowerOperationOn),
 	)
 
 	if err := scope.setResourceOwnership(job); err != nil {

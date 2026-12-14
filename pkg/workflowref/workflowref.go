@@ -192,8 +192,8 @@ func Execute(text string, vars map[string]string) (string, error) {
 	return out.String(), nil
 }
 
-// Render returns ref as a Tinkerbell Reference, with its name and namespace rendered with
-// vars and its group, version and resource as written. An empty namespace is the machine's
+// Render returns ref as a Tinkerbell Reference, with its name rendered with vars and its group,
+// version and resource as written. The namespace is rendered only to be checked. An empty namespace is the machine's
 // (vars[MachineNamespace]); any other namespace is refused with ErrOutsideNamespace. A name or
 // namespace that does not render, or a name that is not a DNS-1123 subdomain, is refused with
 // ErrNotRendered.
@@ -225,11 +225,12 @@ func Render(ref infrastructurev1.WorkflowReference, vars map[string]string) (tin
 		return tinkv2.Reference{}, fmt.Errorf("%w: namespace %q is not the machine's namespace %q", ErrOutsideNamespace, namespace, machineNamespace)
 	}
 
+	// A Tinkerbell Reference has no namespace: it reads the Workflow's own namespace, which the
+	// machine controller requires to be the machine's.
 	return tinkv2.Reference{
-		Group:     ref.Group,
-		Version:   ref.Version,
-		Resource:  ref.Resource,
-		Name:      name,
-		Namespace: namespace,
+		Group:    ref.Group,
+		Version:  ref.Version,
+		Resource: ref.Resource,
+		Name:     name,
 	}, nil
 }

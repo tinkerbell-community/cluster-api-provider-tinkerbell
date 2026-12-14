@@ -151,7 +151,7 @@ func workflowTestHardware(withBMC bool) *tinkv2.Hardware {
 	}
 
 	if withBMC {
-		hw.Spec.BMC = &tinkv2.BMC{Connection: &rufiov2.Connection{Host: "10.0.0.10"}}
+		hw.Spec.BMC = &tinkv2.HardwareBMC{Connection: rufiov2.Connection{Host: "10.0.0.10"}}
 	}
 
 	return hw
@@ -250,17 +250,17 @@ func Test_workflowTemplateData(t *testing.T) {
 	}{
 		"the_lookup_id_where_v1alpha1_metadata_instance_id_converts_to": {
 			spec: tinkv2.HardwareSpec{
-				AgentID:  "52:54:00:00:00:01",
+				Agent:    &tinkv2.Agent{ID: "52:54:00:00:00:01"},
 				Instance: &tinkv2.Instance{LookupID: "de:ad:be:ef:00:01"},
 			},
 			want: "de:ad:be:ef:00:01",
 		},
 		"the_agent_id_when_there_is_no_lookup_id": {
-			spec: tinkv2.HardwareSpec{AgentID: "52:54:00:00:00:01", Instance: &tinkv2.Instance{}},
+			spec: tinkv2.HardwareSpec{Agent: &tinkv2.Agent{ID: "52:54:00:00:00:01"}, Instance: &tinkv2.Instance{}},
 			want: "52:54:00:00:00:01",
 		},
 		"the_agent_id_when_there_is_no_instance": {
-			spec: tinkv2.HardwareSpec{AgentID: "52:54:00:00:00:01"},
+			spec: tinkv2.HardwareSpec{Agent: &tinkv2.Agent{ID: "52:54:00:00:00:01"}},
 			want: "52:54:00:00:00:01",
 		},
 	}
@@ -314,7 +314,7 @@ func Test_createWorkflow_runs_a_template_that_converts_as_tasks(t *testing.T) {
 	// The actions read the v1alpha2 Hardware and the Workflow's Agent instead of v1alpha1 data.
 	g.Expect(task.Spec.Actions).To(HaveLen(3))
 	g.Expect(task.Spec.Actions[0].Env).To(HaveKeyWithValue("DEST_DISK", "{{(index .hardware.spec.storageDevices 0).name}}"))
-	g.Expect(task.Spec.Actions[1].Env).To(HaveKeyWithValue("WORKER", "{{(index .workflow.spec.tasks 0).agentID}}"))
+	g.Expect(task.Spec.Actions[1].Env).To(HaveKeyWithValue("WORKER", "{{.workflow.spec.vars.device_1}}"))
 	g.Expect(task.Spec.Actions[2].Command).To(Equal("reboot"))
 	g.Expect(task.Spec.Actions[2].Namespaces.PID).To(Equal("host"))
 
@@ -322,18 +322,18 @@ func Test_createWorkflow_runs_a_template_that_converts_as_tasks(t *testing.T) {
 	g.Expect(wf.Annotations).To(HaveKeyWithValue(conversion.AnnotationTemplate, wfMachine))
 	g.Expect(wf.Annotations).NotTo(HaveKey(conversion.AnnotationV1Alpha1), "the conversion annotation is the webhook's")
 	g.Expect(wf.Annotations).NotTo(HaveKey(AnnotationCompatibilityMode))
-	g.Expect(wf.Spec).To(Equal(tinkv2.WorkflowSpec{
-		Globals:        &tinkv2.Extra{TemplateMap: map[string]string{"device_1": wfAgent}},
+	wantSpec := tinkv2.WorkflowSpec{
+		TaskInputs:     tinkv2.TaskInputs{Vars: map[string]string{"device_1": wfAgent}},
 		TimeoutSeconds: ptr.To[int64](9800),
 		Tasks: []tinkv2.WorkflowTask{{
-			AgentID: wfAgent,
-			TaskRef: tinkv2.SimpleReference{Name: wfMachine + "-talos", Namespace: wfNamespace},
-			Hardware: &tinkv2.WorkflowHardware{
-				HardwareRef: &tinkv2.SimpleReference{Name: wfHardware, Namespace: wfNamespace},
-				BootOptions: &tinkv2.BootOptions{ToggleNetboot: true},
-			},
+			Name:         "talos",
+			Target:       tinkv2.WorkflowTaskTarget{HardwareRef: &tinkv2.SimpleReference{Name: wfHardware}},
+			RenderPolicy: tinkv2.RenderPolicyOnCreate,
+			TaskRef:      &tinkv2.SimpleReference{Name: wfMachine + "-talos"},
+			Boot:         &tinkv2.Boot{NetbootPolicy: tinkv2.NetbootPolicyEnabledDuringTask},
 		}},
-	}))
+	}
+	g.Expect(wf.Spec).To(Equal(wantSpec), "workflow spec (-want +got):\n%s", cmp.Diff(wantSpec, wf.Spec))
 	expectOwnedByMachine(g, scope, wf)
 	expectV1Alpha1View(g, scope, hw, wf)
 }
@@ -345,24 +345,24 @@ func Test_createWorkflow_keeps_the_boot_options(t *testing.T) {
 
 	cases := map[string]struct {
 		options infrastructurev1.BootOptions
-		want    *tinkv2.BootOptions
+		want    *tinkv2.Boot
 	}{
 		"netboot": {
 			options: infrastructurev1.BootOptions{BootMode: tinkv1.BootModeNetboot},
-			want:    &tinkv2.BootOptions{ToggleNetboot: true, BootMode: tinkv2.BootModeNetboot},
+			want:    &tinkv2.Boot{Method: tinkv2.BootMethodNetboot, NetbootPolicy: tinkv2.NetbootPolicyEnabledDuringTask},
 		},
 		"isoboot": {
 			options: infrastructurev1.BootOptions{BootMode: tinkv1.BootModeIsoboot, ISOURL: "http://smee:7171/iso/hook.iso"},
-			want: &tinkv2.BootOptions{
-				ToggleNetboot: true, BootMode: tinkv2.BootModeIsoboot,
-				ISOURL: "http://smee:7171/iso/52-54-00-00-00-01/hook.iso",
+			want: &tinkv2.Boot{
+				Method: tinkv2.BootMethodISOBoot, NetbootPolicy: tinkv2.NetbootPolicyEnabledDuringTask,
+				ISOBoot: &tinkv2.ISOBoot{URL: "http://smee:7171/iso/52-54-00-00-00-01/hook.iso"},
 			},
 		},
 		"deprecated_iso": {
 			options: infrastructurev1.BootOptions{BootMode: tinkv1.BootModeISO, ISOURL: "http://smee:7171/iso/hook.iso"},
-			want: &tinkv2.BootOptions{
-				ToggleNetboot: true, BootMode: tinkv2.BootModeIsoboot,
-				ISOURL: "http://smee:7171/iso/52-54-00-00-00-01/hook.iso",
+			want: &tinkv2.Boot{
+				Method: tinkv2.BootMethodISOBoot, NetbootPolicy: tinkv2.NetbootPolicyEnabledDuringTask,
+				ISOBoot: &tinkv2.ISOBoot{URL: "http://smee:7171/iso/52-54-00-00-00-01/hook.iso"},
 			},
 		},
 		"customboot": {
@@ -377,15 +377,15 @@ func Test_createWorkflow_keeps_the_boot_options(t *testing.T) {
 					PostActions: []rufiov1.Action{{PowerAction: ptr.To(rufiov1.PowerHardOff)}},
 				},
 			},
-			want: &tinkv2.BootOptions{
-				ToggleNetboot: true, BootMode: tinkv2.BootModeCustomboot,
-				Customboot: &tinkv2.Customboot{
-					PreOperations: []rufiov2.Operations{
-						{PowerAction: ptr.To(rufiov2.PowerActionHardOff)},
-						{BootDevice: &rufiov2.BootDeviceConfig{Name: rufiov2.BootDevicePXE, EFIBoot: true}},
-						{PowerAction: ptr.To(rufiov2.PowerActionOn)},
+			want: &tinkv2.Boot{
+				Method: tinkv2.BootMethodCustomBoot, NetbootPolicy: tinkv2.NetbootPolicyEnabledDuringTask,
+				CustomBoot: &tinkv2.CustomBoot{
+					PreOperations: []rufiov2.Operation{
+						{Power: ptr.To(rufiov2.PowerOperationOff)},
+						{BootDevice: &rufiov2.BootDeviceOperation{Name: rufiov2.BootDevicePXE, Mode: rufiov2.BootDeviceModeUEFI}},
+						{Power: ptr.To(rufiov2.PowerOperationOn)},
 					},
-					PostOperations: []rufiov2.Operations{{PowerAction: ptr.To(rufiov2.PowerActionHardOff)}},
+					PostOperations: []rufiov2.Operation{{Power: ptr.To(rufiov2.PowerOperationOff)}},
 				},
 			},
 		},
@@ -405,7 +405,7 @@ func Test_createWorkflow_keeps_the_boot_options(t *testing.T) {
 			wf := getWorkflow(g, scope)
 			g.Expect(wf.Annotations).NotTo(HaveKey(AnnotationCompatibilityMode), "a single-task template runs natively with boot options")
 			g.Expect(wf.Spec.Tasks).To(HaveLen(1))
-			g.Expect(wf.Spec.Tasks[0].Hardware.BootOptions).To(Equal(tc.want))
+			g.Expect(wf.Spec.Tasks[0].Boot).To(Equal(tc.want), "boot (-want +got):\n%s", cmp.Diff(tc.want, wf.Spec.Tasks[0].Boot))
 			expectV1Alpha1View(g, scope, hw, wf)
 		})
 	}
@@ -577,24 +577,27 @@ func Test_createWorkflow_requires_storage_devices(t *testing.T) {
 	g.Expect(apierrors.IsNotFound(scope.tinkerbellClient.Get(scope.ctx, machineKey(), &tinkv2.Workflow{}))).To(BeTrue())
 }
 
-// CAPT follows a Workflow through status.metadata.workflow.state, the v1alpha2 form of the
-// v1alpha1 status.state it read before.
+// CAPT follows a Workflow through its Succeeded condition, which summarizes it: absent or Unknown
+// until it finishes, then True or False, with reason TimedOut when it ran out of time.
 func Test_reconcile_follows_the_workflow_state(t *testing.T) {
 	t.Parallel()
 
+	succeeded := func(status metav1.ConditionStatus, reason string) *metav1.Condition {
+		return &metav1.Condition{Type: tinkv2.WorkflowConditionSucceeded, Status: status, Reason: reason}
+	}
+
 	cases := map[string]struct {
-		state     tinkv2.State
+		condition *metav1.Condition
 		wantErr   error
 		wantReady bool
 	}{
 		"not_started": {},
-		"preparing":   {state: tinkv2.StatePreparing},
-		"pending":     {state: tinkv2.StatePending},
-		"running":     {state: tinkv2.StateRunning},
-		"post":        {state: tinkv2.StatePost},
-		"failed":      {state: tinkv2.StateFailed, wantErr: errWorkflowFailed},
-		"timed_out":   {state: tinkv2.StateTimeout, wantErr: errWorkflowTimeout},
-		"succeeded":   {state: tinkv2.StateSuccess, wantReady: true},
+		"pending":     {condition: succeeded(metav1.ConditionUnknown, tinkv2.ReasonPending)},
+		"running":     {condition: succeeded(metav1.ConditionUnknown, tinkv2.ReasonRunning)},
+		"failed":      {condition: succeeded(metav1.ConditionFalse, tinkv2.ReasonActionFailed), wantErr: errWorkflowFailed},
+		"boot_failed": {condition: succeeded(metav1.ConditionFalse, tinkv2.ReasonBootFailed), wantErr: errWorkflowFailed},
+		"timed_out":   {condition: succeeded(metav1.ConditionFalse, tinkv2.ReasonTimedOut), wantErr: errWorkflowTimeout},
+		"succeeded":   {condition: succeeded(metav1.ConditionTrue, tinkv2.ReasonSucceeded), wantReady: true},
 	}
 
 	for name, tc := range cases {
@@ -605,7 +608,10 @@ func Test_reconcile_follows_the_workflow_state(t *testing.T) {
 			hw := workflowTestHardware(false)
 			wf := &tinkv2.Workflow{
 				ObjectMeta: metav1.ObjectMeta{Name: wfMachine, Namespace: wfNamespace},
-				Status:     tinkv2.WorkflowStatus{Metadata: tinkv2.WorkflowMetadata{Workflow: tinkv2.Metadata{State: tc.state}}},
+			}
+			if tc.condition != nil {
+				wf.Status.StartTime = &metav1.Time{}
+				wf.Status.Conditions = []metav1.Condition{*tc.condition}
 			}
 			scope := workflowTestScope(g, talosTemplate, hw, wf)
 

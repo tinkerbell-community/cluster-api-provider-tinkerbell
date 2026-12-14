@@ -41,9 +41,10 @@ var (
 	// references its Workflow may carry.
 	ErrReferenceNotRendered = errors.New("workflow references could not be rendered")
 
-	// ErrReferencesUnsupported is returned for a machine with references whose Tinkerbell is
-	// external: it would look the objects up in its own cluster.
-	ErrReferencesUnsupported = errors.New("workflow references are not supported with an external Tinkerbell")
+	// ErrReferencesUnsupported is returned for a machine with references whose Workflow would
+	// read them somewhere else than the machine's namespace: in an external Tinkerbell's cluster,
+	// or in a Tinkerbell namespace that is not the machine's.
+	ErrReferencesUnsupported = errors.New("workflow references are not supported")
 )
 
 // machineVariables returns the machine variables of the machine, which claimed hw.
@@ -66,6 +67,16 @@ func (scope *machineReconcileScope) workflowReferences(hw *tinkv2.Hardware) (map
 			"spec.references cannot be used with an external Tinkerbell, which would look the objects up in its own cluster")
 
 		return nil, ErrReferencesUnsupported
+	}
+
+	// Tinkerbell resolves a Workflow's references in the Workflow's namespace. Allowing them in
+	// another namespace would let whoever writes the machine read objects there.
+	if ns := scope.tinkerbellNamespace(); ns != scope.tinkerbellMachine.Namespace {
+		scope.warnf(referencesUnsupportedReason,
+			"spec.references cannot be used: Tinkerbell reads them in the Workflow's namespace %q, which is not the machine's namespace %q",
+			ns, scope.tinkerbellMachine.Namespace)
+
+		return nil, fmt.Errorf("%w: the Workflow's namespace %q is not the machine's", ErrReferencesUnsupported, ns)
 	}
 
 	vars := scope.machineVariables(hw)

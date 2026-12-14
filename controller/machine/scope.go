@@ -25,6 +25,8 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	clientrecord "k8s.io/client-go/tools/record"
@@ -264,15 +266,18 @@ func (scope *machineReconcileScope) reconcile(hw *tinkv2.Hardware) error { //nol
 		return fmt.Errorf("%w: %s", errWorkflowNotRendered, msg)
 	}
 
-	// The Workflow's state, as v1alpha1 status.state was. Zero means it has not started.
-	switch wf.Status.Metadata.Workflow.State {
-	case tinkv2.StateFailed:
-		return errWorkflowFailed
-	case tinkv2.StateTimeout:
-		return errWorkflowTimeout
-	case tinkv2.StatePreparing, tinkv2.StatePending, tinkv2.StateRunning, tinkv2.StatePost:
+	// The Workflow's Succeeded condition summarizes it: absent or Unknown while it has not
+	// finished, True when it succeeded, False when it failed or, with reason TimedOut, timed out.
+	succeeded := apimeta.FindStatusCondition(wf.Status.Conditions, tinkv2.WorkflowConditionSucceeded)
+
+	switch {
+	case succeeded == nil || succeeded.Status == metav1.ConditionUnknown:
 		return nil
-	case tinkv2.StateSuccess:
+	case succeeded.Status == metav1.ConditionFalse && succeeded.Reason == tinkv2.ReasonTimedOut:
+		return errWorkflowTimeout
+	case succeeded.Status == metav1.ConditionFalse:
+		return errWorkflowFailed
+	case succeeded.Status == metav1.ConditionTrue:
 		scope.log.Info("Marking TinkerbellMachine as Ready")
 		scope.tinkerbellMachine.Status.Ready = true
 		scope.tinkerbellMachine.Status.Initialization = &infrastructurev1.TinkerbellMachineInitializationStatus{
