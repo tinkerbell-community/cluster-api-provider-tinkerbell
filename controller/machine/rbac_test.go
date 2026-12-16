@@ -74,3 +74,32 @@ func Test_Manager_role_allows_patching_what_a_move_releases(t *testing.T) {
 		})
 	}
 }
+
+// With the OwnerReferencesPermissionEnforcement admission plugin on, an owner reference that blocks
+// the owner's deletion needs update on the owner's finalizers subresource, and changing the owner
+// references of an object that exists needs delete on that object. The manager makes a
+// TinkerbellMachine the controller of what it creates, a Cluster the controller of a
+// TinkerbellCluster found by label, and rewrites the references of everything a move releases.
+func Test_Manager_role_satisfies_owner_reference_permission_enforcement(t *testing.T) {
+	t.Parallel()
+
+	role := managerRole(t)
+
+	for _, tc := range []struct{ group, resource, verb string }{
+		{"infrastructure.cluster.x-k8s.io", "tinkerbellmachines/finalizers", "update"},
+		{"cluster.x-k8s.io", "clusters/finalizers", "update"},
+		{"infrastructure.cluster.x-k8s.io", "tinkerbellclusters", "delete"},
+		{"tinkerbell.org", "workflows", "delete"},
+		{"tinkerbell.org", "tasks", "delete"},
+		{"tinkerbell.org", "templates", "delete"},
+		{"bmc.tinkerbell.org", "jobs", "delete"},
+		{"ipam.cluster.x-k8s.io", "ipaddressclaims", "delete"},
+	} {
+		t.Run(tc.verb+" "+tc.resource, func(t *testing.T) {
+			t.Parallel()
+
+			NewWithT(t).Expect(roleAllows(role, tc.group, tc.resource, tc.verb)).To(BeTrue(),
+				"the manager role must allow %s on %s.%s", tc.verb, tc.resource, tc.group)
+		})
+	}
+}

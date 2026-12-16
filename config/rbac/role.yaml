@@ -25,6 +25,7 @@ rules:
   - jobs
   verbs:
   - create
+  - delete
   - get
   - list
   - patch
@@ -40,6 +41,12 @@ rules:
   - get
   - list
   - watch
+- apiGroups:
+  - cluster.x-k8s.io
+  resources:
+  - clusters/finalizers
+  verbs:
+  - update
 - apiGroups:
   - cluster.x-k8s.io
   resources:
@@ -95,6 +102,12 @@ rules:
   - patch
   - update
   - watch
+- apiGroups:
+  - infrastructure.cluster.x-k8s.io
+  resources:
+  - tinkerbellmachines/finalizers
+  verbs:
+  - update
 - apiGroups:
   - infrastructure.cluster.x-k8s.io
   resources:
