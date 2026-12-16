@@ -2,44 +2,44 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Ready to run; needs the owner (hardware access, releases) |
+| Status | Released 2026-12-16 (section 1); the hardware test (section 3) is still to run and needs the owner |
 | Date | 2026-12-03 |
 | Covers | Revision 2, section 9.5 item 1, of [the Metal3 feature discovery](2026-12-03-metal3-feature-discovery.md) |
 
-Everything below is built, unit-tested and linted on local branches. None of it has run on hardware or been
-released. This runbook says what to release, in which order, and what to try on which machine before relying
-on it.
+Everything below is built, unit-tested, linted and released. None of it has run on hardware. This runbook
+says what was released and what to try on which machine before relying on it.
 
-## 1. What is ready, where
+## 1. What was released
 
-| Repository | Branch | What | Suggested release |
-| --- | --- | --- | --- |
-| Tinkerbell fork | `v1alpha2-migration` (pushed) | Reboot annotation, Hardware `Healthy`, BMC TLS verification, Action retries, zero timeout, NoCloud network-config | with the branches below |
-| Tinkerbell fork | `feat/rufio-metal3-parity` | Secret watch; one Job at a time per BMC (`Queued`); `Healthy` Unknown when the BMC cannot be read; Intel AMT `pinnedCertSHA256` | merge into `v1alpha2-migration` |
-| Tinkerbell fork | `fix/agent-action-retries` | Retried Actions: a distinct Kubernetes Job per attempt; containerd discards failed attempts | merge into `v1alpha2-migration` |
-| Tinkerbell fork | `feat/workflow-fifo-per-hardware` | One Workflow at a time per Hardware (`Queued` condition); Running served first; enrollment skips busy Hardware | merge into `v1alpha2-migration` |
-| | | | Tinkerbell `v0.29.0`, api `v0.29.0` (API additions) |
-| actions fork | `feat/wipe` | `wipe` Action | merge to `main`; CI publishes `ghcr.io/tinkerbell-community/actions/wipe` |
-| CAPT | `feat/metal3-parity` | Conditions, retries, failure domains, metrics, label sync, `TinkerbellRemediation`, `spec.deprovision`, safe `clusterctl move`, counting once | CAPT `v0.12.0` |
-| CAPT | `feat/reuse-installed-image` | Power on instead of re-imaging | conflicts with `feat/metal3-parity`; rebase after it |
-| CABPT | `feat/allow-deprovision`, `feat/reset-on-delete` | `spec.deprovision` absorbed in place; Talos reset before power-off | CABPT `v0.12.0` |
-| CACPPT | `feat/restrict-join` | Restricted join for control planes | CACPPT `v0.12.0` |
-| UniFi IPAM | `feat/release-policy` | `releasePolicy: Retain\|ClearReservation`; README describes the API key | UniFi `v0.6.0` |
-| runtime-extensions | `feat/workflow-gate-v1alpha2` | Workflow gate on `v1alpha2`; architecture doc corrected | only if the extensions are deployed |
+| Repository | What | Release |
+| --- | --- | --- |
+| Tinkerbell fork | Reboot annotation, Hardware `Healthy` (Unknown when the BMC cannot be read), BMC TLS verification, Intel AMT `pinnedCertSHA256`, Secret watch, one Job at a time per BMC (`Queued`), one Workflow at a time per Hardware (`Queued`), Action retries with a distinct Kubernetes Job per attempt, zero timeout, NoCloud network-config | Tinkerbell `v0.29.0`, api `v0.29.0` (2026-12-14) |
+| actions fork | `wipe` Action | on `main` (2026-12-16); `ghcr.io/tinkerbell-community/actions/wipe:latest` |
+| CAPT | Conditions, retries, failure domains, metrics, label sync, `TinkerbellRemediation`, `spec.deprovision`, safe `clusterctl move`, counting once; `reuseInstalledImage`; machine pools | CAPT `v0.13.0` (2026-12-16) |
+| CABPT | `spec.deprovision` and `reuseInstalledImage` absorbed in place; `resetOnDelete`, the Talos reset before power-off; machine pool members | CABPT `v0.12.0` (2026-12-16) |
+| CACPPT | Restricted join for control planes | CACPPT `v0.12.0` (2026-12-13) |
+| UniFi IPAM | `releasePolicy: Retain\|ClearReservation`; README describes the API key | UniFi `v0.6.0` (2026-12-16) |
+| runtime-extensions | The Workflow gate is not ported: a local, unpushed branch (`chore/drop-workflow-gate`) removes it instead | none |
 
-Order: Tinkerbell first (CAPT's remediation and deprovisioning drive Rufio Jobs and Workflows), then the wipe
-image, then CAPT, CABPT and CACPPT together, then UniFi. Each is independent of the others at the API level:
-CAPT still builds against the Tinkerbell api module `v0.28.1`.
+Upgrade order: Tinkerbell first (CAPT's remediation and deprovisioning drive Rufio Jobs and Workflows), then
+CAPT and CABPT together, then UniFi. CAPT `v0.13.0` needs Tinkerbell `v0.29.0`, as `v0.12.0` does.
 
-## 2. Before touching hardware
+## 2. Checked before the release
 
-1. Merge the three Tinkerbell branches into `v1alpha2-migration`, run `go test ./...` at the root and in
-   `api/`, the linter, and the CRD regeneration check; then release.
-2. In a kind cluster with CAPI, CAPT built from `feat/metal3-parity`, and the Tinkerbell CRDs:
-   - create a Cluster with one TinkerbellMachine and a fake Workflow, pause the Cluster, and check that the
-     `clusterctl.cluster.x-k8s.io/block-move` annotation goes and the Workflow loses its owner reference;
-     unpause and check both come back;
-   - run `clusterctl move --dry-run` and check that the `TinkerbellRemediationTemplate` is listed.
+In a kind cluster with Cluster API v1.14.3, the Tinkerbell v0.29.0 CRDs and CAPT built from the code
+released as `v0.13.0`, with Workflows finished and Nodes registered by hand in place of Tinkerbell and the kubelets:
+
+- A Cluster with one TinkerbellMachine and a machine pool: pausing the Cluster removed the
+  `clusterctl.cluster.x-k8s.io/block-move` annotation and the owner references of every Workflow and Task;
+  unpausing brought both back.
+- `clusterctl move --dry-run` listed the `TinkerbellRemediationTemplate`, the `TinkerbellMachinePool` and its
+  replicas.
+- The machine pool: replicas created and adopted as Machines, each with its own provider ID in the user data;
+  scale up and down; `deprovision` changed in place; a rollout one replica at a time; an unhealthy replica
+  replaced through a MachineHealthCheck; deletion. See [MACHINEPOOLS.md](../MACHINEPOOLS.md).
+
+Nothing in this list touched a BMC: the Hardware had none, so power Jobs and deprovisioning Workflows did
+not run.
 
 ## 3. On hardware
 
@@ -75,4 +75,6 @@ MachineHealthCheck never remediates, by design (revision 2, 9.4).
 - The Kubernetes agent runtime, unless the fleet's agents use it.
 - Intel AMT with BMC TLS verification on and a pinned certificate (`intelAMT.pinnedCertSHA256`), unless tried on the NUC.
 - `clusterctl move` of a cluster with a remediation in progress (unit-tested only).
+- Machine pools, `reuseInstalledImage` and `resetOnDelete` on hardware: section 3 predates them. Try a pool of
+  two workers, a rollout of it, and a worker deleted and recreated with both reuse settings on.
 - `wipe` refusing a disk the host has mounted: the kernel's answer to the exclusive open is faked in the tests.

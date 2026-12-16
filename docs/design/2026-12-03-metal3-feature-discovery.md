@@ -2,13 +2,19 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Discovery, revision 3. Everything that needs no hardware, release or owner decision is built on unreleased branches; section 10 says what is left. |
-| Revisions | 1: 2026-12-03, the inventory and ranking (sections 1–8). 2: 2026-12-03, progress, verified claims and a new ranking (section 9). 3: 2026-12-03, what was built after revision 2 (section 10). |
+| Status | Discovery, revision 4. What was built is released (section 11); none of it has run on hardware, which is what is left. |
+| Revisions | 1: 2026-12-03, the inventory and ranking (sections 1–8). 2: 2026-12-03, progress, verified claims and a new ranking (section 9). 3: 2026-12-03, what was built after revision 2 (section 10). 4: 2026-12-16, the releases, machine pools and what is left (section 11). |
 | Date | 2026-12-03 |
 | Covers | Metal3: Cluster API Provider Metal3 (CAPM3), IP Address Manager (IPAM), Bare Metal Operator (BMO), Ironic Standalone Operator (IrSO), metal3-docs proposals. Ours: CAPT, the Tinkerbell fork (incl. Rufio, Smee, Tootles), CABPT, CACPPT, the runtime-extensions repo, the UniFi IPAM provider. |
 | Window | 2025-12-03 to 2026-12-03 ("the past year") |
 
 ## Summary
+
+**Revision 4 in brief.** Everything revisions 2 and 3 built is released: Tinkerbell v0.29.0, CAPT v0.13.0, CABPT
+v0.12.0, CACPPT v0.12.0, the UniFi IPAM provider v0.6.0 and the `wipe` Action image. CAPT v0.13.0 also carries
+`reuseInstalledImage` and machine pools, which no Metal3 provider has. The Workflow gate was not ported: nothing
+reads what it guarded any more. None of this has run on hardware; the cluster still runs CAPT v0.12.0. Section 11
+has the detail.
 
 **Revision 3 in brief.** Every item of revision 2's ranking that needs no hardware, release or owner decision
 is now built on unreleased branches: a `wipe` Action, safe `clusterctl move` for CAPT, the Workflow gate on
@@ -793,3 +799,48 @@ Questions for the owner, adding to 9.6:
 7. Is the Workflow gate still needed with `v1alpha2`, now that the image reaches Workflows through user data?
    If it is, where should a `v1alpha2` Hardware carry its operating system: an annotation, or a new field?
 8. The AMT certificate pin also applies with `insecureTLS: true`. Is that the behaviour you want?
+
+## 11. Revision 4: released, and what is left
+
+### 11.1 Releases
+
+| Component | Release | Carries |
+| --- | --- | --- |
+| Tinkerbell fork | v0.29.0, api v0.29.0 (2026-12-14) | The Rufio, agent and Workflow items of sections 9 and 10, on upstream's `v1alpha2` shape |
+| actions fork | `main` (2026-12-16) | The `wipe` Action, published as `ghcr.io/tinkerbell-community/actions/wipe` |
+| CAPT | v0.13.0 (2026-12-16) | The Cluster API items of sections 9 and 10, `reuseInstalledImage`, machine pools |
+| CABPT | v0.12.0 (2026-12-16) | `deprovision` and `reuseInstalledImage` changed in place, `resetOnDelete`, machine pool members |
+| CACPPT | v0.12.0 (2026-12-13) | Restricted join |
+| UniFi IPAM | v0.6.0 (2026-12-16) | `releasePolicy` |
+
+The runbook lists what was checked before the release and what the hardware test covers.
+
+### 11.2 Built since revision 3
+
+- **`reuseInstalledImage`**, ported to the `v1alpha2` shape of Tinkerbell v0.29.0. With CABPT's `resetOnDelete`, a
+  worker's Hardware is powered back on instead of re-imaged when its disk still has the image the new machine
+  would install. See [QUICK-START.md](../QUICK-START.md).
+- **Machine pools**: `TinkerbellMachinePool` and its template. A pool creates one TinkerbellMachine per replica,
+  Cluster API creates a Machine for each, and the pool replaces a replica that is unhealthy or was created from an
+  older configuration, one at a time. No bare metal provider surveyed (CAPM3, MAAS, Sidero, the upstream
+  Tinkerbell provider) implements machine pools. See [MACHINEPOOLS.md](../MACHINEPOOLS.md).
+- **`deprovision` and `reuseInstalledImage` on a pool** are copied to its replicas in place, since neither is read
+  before a replica is deleted.
+
+### 11.3 Decided
+
+- **The Workflow gate (question 7) is not ported to `v1alpha2`.** It compared a Workflow with the operating system
+  block of a `v1alpha1` Hardware. Nothing writes that block any more, the image reaches Workflows through user
+  data, and the gate as it stood would refuse every Workflow CAPT v0.12.0 and later create, because they name their
+  Hardware in `tasks[].target.hardwareRef`. A local branch of the runtime-extensions repo removes the gate; it
+  is not pushed.
+
+### 11.4 What is left
+
+- **The hardware test**, by the runbook. Machine pools, `reuseInstalledImage` and `resetOnDelete` are not in its
+  table yet; its section 5 says what to add.
+- **Upgrading the cluster** to CAPT v0.13.0, CABPT v0.12.0 and the UniFi provider v0.6.0.
+- **Several addresses per machine** (9.5 item 7), only if the second network goes ahead.
+- **Questions 1 to 6 and 8** stand.
+- **Still unknown:** whether UniFi's duplicate fixed-IP check counts a disabled reservation; it needs the
+  controller.

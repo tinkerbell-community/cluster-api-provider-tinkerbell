@@ -6,7 +6,8 @@ provisions one `TinkerbellMachine` per replica, each on its own Hardware, exactl
 Machines), so every replica can be drained, deleted and health-checked like any other Machine.
 
 The `MachinePool` feature gate of Cluster API must be on. It is on by default. CAPT starts the
-pool controller only when the `MachinePool` CRD is installed.
+pool controller only when the `MachinePool` CRD is installed. Machine pools need CAPT v0.13.0 or
+later and, for Talos, CABPT v0.12.0 or later.
 
 ```yaml
 apiVersion: cluster.x-k8s.io/v1beta1
@@ -97,8 +98,10 @@ A replica is replaced when either of these no longer matches the pool:
 
 The pool replaces one replica at a time and never runs more replicas than requested: it deletes
 one outdated replica, creates its replacement straight away, and waits until the replacement is
-provisioned and nothing else is deleting before it moves on. Replacing a replica needs free
-Hardware for the replacement, as provisioning any new Machine does.
+provisioned and nothing else is deleting before it moves on. The replacement takes any free
+Hardware that matches, as a new Machine does. The Hardware of the replica it replaces is free
+again once that replica is gone, so a rollout needs no spare Hardware; without one, the
+replacement waits for the deletion and is installed on the same machine.
 
 `deprovision` and `reuseInstalledImage` are the exceptions: a provisioned machine reads the
 first only when it is deleted and the second not at all. The pool copies a change to its replicas
@@ -131,3 +134,9 @@ no replica remains.
 | `status.initialization.provisioned` | True once the pool has bootstrap data to provision with.    |
 | `status.ready`                   | The same, for Cluster API before v1.15, which reads only this. |
 | `status.infrastructureMachineKind` | `TinkerbellMachine`: tells Cluster API to create Machines.   |
+
+The `MachinePool`'s own ready and available counts come from Cluster API, which counts the Nodes
+of the replicas. Cluster API v1.14 starts watching Nodes for a pool only once the control plane
+is initialized, so a pool whose replicas were installed before that can show no ready replica
+until its next periodic reconcile (ten minutes by default). The replicas' Machines are not
+affected.

@@ -684,7 +684,7 @@ the Hardware back on instead, when its disk still has what the new machine would
 # TinkerbellMachineTemplate spec.template.spec
 reuseInstalledImage: true
 ---
-# TalosConfigTemplate spec.template.spec (CABPT v0.11 or later)
+# TalosConfigTemplate spec.template.spec (CABPT v0.12 or later)
 resetOnDelete: true
 imageFactory: {}
 ```

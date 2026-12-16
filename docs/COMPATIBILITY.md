@@ -28,6 +28,7 @@ Machines provisioned from `tasks` never need the Template CRD.
 
 | CAPT | Tinkerbell (tinkerbell-community) |
 | ---- | --------------------------------- |
+| v0.13.0 | v0.29.0 or later, as v0.12.0. Adds machine pools, failure domains, `TinkerbellRemediation`, `deprovision`, provisioning retries and `reuseInstalledImage`. Remediation and deprovisioning rely on v0.29.0's one Job at a time per BMC and one Workflow at a time per Hardware |
 | v0.12.0 | v0.29.0 or later, and nothing earlier: v0.29.0 reshaped `v1alpha2` to upstream's types (Workflow `spec.tasks[].target`, Hardware `spec.agent`, `Succeeded` condition); built against API module v0.29.0. Upgrade with CAPT scaled to zero: Tinkerbell v0.29.0 first (its startup migration rewrites stored objects), then CAPT v0.12.0. `references` need the Hardware in the machine's namespace, and referenced Tasks the Workflow's |
 | v0.11.0 | v0.27.0 or later (tested with v0.28.6); adds `references` and `vars`, whose references need a Tinkerbell allow rule and read access to the kinds they name |
 | v0.10.1 | v0.27.0 or later (tested with v0.28.7); same as v0.10.0, built against API module v0.28.1, whose conversion takes `dhcp.uefi` from `spec.bmc.bootMode` as Tinkerbell v0.28.7 does |
@@ -48,7 +49,7 @@ own copies of the `v1alpha2` Task and boot option types `tasks` was written with
 embeds the fork's `v1alpha1` customboot actions in `spec.bootOptions`, through the same
 `replace`. Upstream's `v1alpha1` actions lack the fork's `networkBootConfig` and `secureBoot`.
 Go's `replace` directives only apply in the module being built, so a Go project that imports
-CAPT's API must add it too, at the version CAPT's `go.mod` names (v0.29.0 for CAPT v0.12):
+CAPT's API must add it too, at the version CAPT's `go.mod` names (v0.29.0 for CAPT v0.12 and v0.13):
 
 ```
 replace github.com/tinkerbell/tinkerbell/api => github.com/tinkerbell-community/tinkerbell/api v0.29.0
