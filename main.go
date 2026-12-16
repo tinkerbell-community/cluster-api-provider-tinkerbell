@@ -29,6 +29,7 @@ import (
 	"github.com/peterbourgon/ff/v3"
 	"github.com/rs/zerolog"
 	corev1 "k8s.io/api/core/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -51,6 +52,7 @@ import (
 	infrastructurev1 "github.com/tinkerbell/cluster-api-provider-tinkerbell/api/v1beta2"
 	captctrl "github.com/tinkerbell/cluster-api-provider-tinkerbell/controller"
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/cluster"
+	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/crdmigration"
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/machine"
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/machinepool"
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/remediation"
@@ -81,6 +83,7 @@ type config struct {
 	LeaderElectionRenewDeadline      time.Duration
 	LeaderElectionRetryPeriod        time.Duration
 	ExternalKubeconfig               string
+	SkipCRDMigrationPhases           string
 
 	// gates is what --feature-gates sets; the Cluster API feature gates when nil.
 	gates featuregate.MutableFeatureGate
@@ -238,7 +241,20 @@ func (c *config) setupReconcilers(ctx context.Context, log logr.Logger, rs *runt
 		return fmt.Errorf("unable to setup TinkerbellRemediation controller: %w", err)
 	}
 
-	return c.setupMachinePoolReconciler(ctx, log, rs, mgr)
+	if err := c.setupMachinePoolReconciler(ctx, log, rs, mgr); err != nil {
+		return err
+	}
+
+	skip, err := crdmigration.ParsePhases(c.SkipCRDMigrationPhases)
+	if err != nil {
+		return fmt.Errorf("reading --skip-crd-migration-phases: %w", err)
+	}
+
+	if err := crdmigration.SetupWithManager(ctx, mgr, skip); err != nil {
+		return fmt.Errorf("unable to setup the CRD migrator: %w", err)
+	}
+
+	return nil
 }
 
 // setupMachinePoolReconciler starts the TinkerbellMachinePool controller when the management
@@ -509,6 +525,12 @@ func (c *config) initFlags(fs *flag.FlagSet) { //nolint:funlen
 		"Path to a kubeconfig file for an external Tinkerbell cluster.",
 	)
 
+	fs.StringVar(&c.SkipCRDMigrationPhases,
+		"skip-crd-migration-phases",
+		"",
+		"Comma-separated list of CRD migration phases to skip. Valid values are: StorageVersionMigration, CleanupManagedFields.",
+	)
+
 	gates := c.gates
 	if gates == nil {
 		gates = capifeatures.MutableGates
@@ -559,6 +581,10 @@ func newScheme() (*runtime.Scheme, error) {
 	rs := runtime.NewScheme()
 	if err := clientgoscheme.AddToScheme(rs); err != nil {
 		return nil, fmt.Errorf("failed to add client-go scheme: err: %w", err)
+	}
+	// The CRD migrator reads and patches the provider's own CustomResourceDefinitions.
+	if err := apiextensionsv1.AddToScheme(rs); err != nil {
+		return nil, fmt.Errorf("failed to add apiextensions scheme: err: %w", err)
 	}
 	if err := infrastructurev1beta1.AddToScheme(rs); err != nil {
 		return nil, fmt.Errorf("failed to add infrastructure v1beta1 scheme: err: %w", err)
