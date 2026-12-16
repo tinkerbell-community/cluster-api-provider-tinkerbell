@@ -25,12 +25,18 @@ configurations:
 - kustomizeconfig.yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+# A contract label names the versions of a CRD that implement that Cluster API contract, so it must
+# only name versions the CRD serves. Every CRD serves v1beta2; the v1beta1 label is added below to
+# the three that still serve v1beta1.
 labels:
 - includeSelectors: true
   pairs:
-    cluster.x-k8s.io/v1beta1: v1beta1
     cluster.x-k8s.io/v1beta2: v1beta2
 patches:
+- path: patches/v1beta1_contract_label.yaml
+  target:
+    kind: CustomResourceDefinition
+    name: tinkerbell(clusters|machines|machinetemplates)\.infrastructure\.cluster\.x-k8s\.io
 - path: patches/webhook_in_tinkerbellclusters.yaml
 - path: patches/webhook_in_tinkerbellmachines.yaml
 - path: patches/webhook_in_tinkerbellmachinetemplates.yaml

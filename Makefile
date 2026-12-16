@@ -216,7 +216,7 @@ clean-release: ## Remove the release folder
 	rm -rf $(RELEASE_DIR)
 
 .PHONY: verify
-verify: verify-modules verify-gen
+verify: verify-modules verify-gen verify-contract-labels
 
 .PHONY: verify-modules
 verify-modules: modules
@@ -229,6 +229,10 @@ verify-gen: generate
 	@if !(git diff --quiet HEAD); then \
 		echo "generated files are out of date, run make generate"; exit 1; \
 	fi
+
+.PHONY: verify-contract-labels
+verify-contract-labels: tools ## Check that each CRD's Cluster API contract labels name versions it serves
+	$(KUSTOMIZE) build config/default | go run ./hack/verify-contract-labels
 
 ## --------------------------------------
 ## Linting
