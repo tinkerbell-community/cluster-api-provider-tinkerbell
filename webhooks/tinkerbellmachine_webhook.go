@@ -71,6 +71,12 @@ func (w *TinkerbellMachine) ValidateUpdate(_ context.Context, old *infrastructur
 		allErrs = append(allErrs, field.Forbidden(field.NewPath("spec", "addressFromPool"), "is immutable once hardware is selected"))
 	}
 
+	// Hardware is selected once. Changing what the machine asks for afterwards would leave it on
+	// Hardware of the other kind.
+	if old.Spec.HardwareName != "" && old.Spec.Interruptible != newTM.Spec.Interruptible {
+		allErrs = append(allErrs, field.Forbidden(field.NewPath("spec", "interruptible"), "is immutable once hardware is selected"))
+	}
+
 	return machineWarnings(&newTM.Spec), aggregateObjErrors(newTM.GroupVersionKind().GroupKind(), newTM.Name, allErrs)
 }
 

@@ -184,6 +184,90 @@ func TestMachineReportsHardwareFailureDomain(t *testing.T) {
 	g.Expect(getTinkerbellMachine(g, cl).Status.FailureDomain).To(Equal("rack-a"))
 }
 
+// Cluster API labels the Node of a Machine whose infrastructure machine reports
+// status.interruptible, so that workloads can tell they may lose the node at any time.
+func TestMachineReportsInterruptibleHardware(t *testing.T) {
+	t.Parallel()
+
+	reconcileOn := func(g Gomega, labels map[string]string, interruptible bool) *infrastructurev1.TinkerbellMachine {
+		hardwareUUID := uuid.New().String()
+		hw := validHardware(hardwareName, hardwareUUID, hardwareIP)
+		hw.Labels = labels
+
+		wf := validWorkflow(tinkerbellMachineName, clusterNamespace)
+		wf.Status = workflowAt(metav1.ConditionUnknown, tinkv2.ReasonRunning, tinkv2.ActionStateRunning, "")
+
+		tm := validTinkerbellMachine(tinkerbellMachineName, clusterNamespace, machineName, hardwareUUID)
+		tm.Spec.Interruptible = interruptible
+
+		cl := kubernetesClientWithObjects(t, []runtime.Object{
+			tm,
+			validCluster(clusterName, clusterNamespace),
+			validTinkerbellCluster(clusterName, clusterNamespace),
+			hw,
+			validMachine(machineName, clusterNamespace, clusterName),
+			validSecret(machineName, clusterNamespace),
+			wf,
+		})
+
+		_, err := reconcileMachineWithClient(cl, tinkerbellMachineName, clusterNamespace)
+		g.Expect(err).NotTo(HaveOccurred())
+
+		return getTinkerbellMachine(g, cl)
+	}
+
+	t.Run("interruptible_hardware", func(t *testing.T) {
+		t.Parallel()
+		g := NewWithT(t)
+
+		tm := reconcileOn(g, map[string]string{machine.InterruptibleLabel: "true"}, true)
+		g.Expect(tm.Spec.HardwareName).To(Equal(hardwareName))
+		g.Expect(tm.Status.Interruptible).To(HaveValue(BeTrue()))
+	})
+
+	t.Run("hardware_that_cannot_be_taken_back", func(t *testing.T) {
+		t.Parallel()
+		g := NewWithT(t)
+
+		tm := reconcileOn(g, nil, false)
+		g.Expect(tm.Spec.HardwareName).To(Equal(hardwareName))
+		g.Expect(tm.Status.Interruptible).To(HaveValue(BeFalse()))
+	})
+}
+
+// The owner of a Hardware decides whether it can be taken back, also after a machine holds it.
+func TestMachineFollowsTheInterruptibleLabelOfItsHardware(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	hardwareUUID := uuid.New().String()
+	hw := validHardware(hardwareName, hardwareUUID, hardwareIP)
+	hw.Labels = map[string]string{
+		machine.HardwareOwnerNameLabel:      tinkerbellMachineName,
+		machine.HardwareOwnerNamespaceLabel: clusterNamespace,
+		machine.InterruptibleLabel:          "true",
+	}
+
+	wf := validWorkflow(tinkerbellMachineName, clusterNamespace)
+	wf.Status = workflowAt(metav1.ConditionUnknown, tinkv2.ReasonRunning, tinkv2.ActionStateRunning, "")
+
+	cl := kubernetesClientWithObjects(t, []runtime.Object{
+		validTinkerbellMachine(tinkerbellMachineName, clusterNamespace, machineName, hardwareUUID),
+		validCluster(clusterName, clusterNamespace),
+		validTinkerbellCluster(clusterName, clusterNamespace),
+		hw,
+		validMachine(machineName, clusterNamespace, clusterName),
+		validSecret(machineName, clusterNamespace),
+		wf,
+	})
+
+	_, err := reconcileMachineWithClient(cl, tinkerbellMachineName, clusterNamespace)
+	g.Expect(err).NotTo(HaveOccurred())
+
+	// The machine did not ask for interruptible Hardware, but it holds one that became so.
+	g.Expect(getTinkerbellMachine(g, cl).Status.Interruptible).To(HaveValue(BeTrue()))
+}
+
 func TestDeprovisionWorkflowCarriesMachineVariables(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)

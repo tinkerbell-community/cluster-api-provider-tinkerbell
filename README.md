@@ -42,6 +42,7 @@ A Cluster API `MachinePool` can provision its replicas on Tinkerbell Hardware th
 
 - [Machine lifecycle](docs/MACHINE-LIFECYCLE.md): conditions, retried provisioning, Hardware quarantine and metrics.
 - [Failure domains](docs/FAILURE-DOMAINS.md): spreading machines across racks or power circuits, and copying Hardware labels to Nodes.
+- [Interruptible machines](docs/INTERRUPTIBLE.md): keeping Hardware that can be taken back for the machines that ask for it.
 - [Remediation](docs/REMEDIATION.md): power cycling an unhealthy machine through its BMC before replacing it.
 - [Deprovisioning](docs/DEPROVISIONING.md): wiping Hardware when its machine is deleted.
 - [Moving clusters](docs/CLUSTERCTL-MOVE.md): what `clusterctl move` takes along, and how CAPT keeps it from deleting Workflows.

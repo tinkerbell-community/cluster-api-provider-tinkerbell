@@ -1107,6 +1107,11 @@ func (in *TinkerbellMachineStatus) DeepCopyInto(out *TinkerbellMachineStatus) {
 		*out = new(TinkerbellResourceStatus)
 		**out = **in
 	}
+	if in.Interruptible != nil {
+		in, out := &in.Interruptible, &out.Interruptible
+		*out = new(bool)
+		**out = **in
+	}
 	if in.Conditions != nil {
 		in, out := &in.Conditions, &out.Conditions
 		*out = make([]v1.Condition, len(*in))

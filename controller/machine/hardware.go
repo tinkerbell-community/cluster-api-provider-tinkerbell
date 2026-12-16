@@ -16,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -63,6 +64,14 @@ const (
 	// FailureDomainLabel names the failure domain a Hardware belongs to. A machine placed in a
 	// failure domain only selects Hardware whose label names that domain.
 	FailureDomainLabel = "infrastructure.cluster.x-k8s.io/failure-domain"
+
+	// InterruptibleLabel marks, with the value "true", a Hardware that can be taken back from
+	// the cluster at any time. Only machines with spec.interruptible select it, and they select
+	// nothing else.
+	InterruptibleLabel = "infrastructure.cluster.x-k8s.io/interruptible"
+
+	// interruptibleValue is the value of InterruptibleLabel that marks a Hardware.
+	interruptibleValue = "true"
 )
 
 var (
@@ -381,6 +390,9 @@ func (scope *machineReconcileScope) ensureHardware() (*tinkv2.Hardware, error) {
 
 	scope.tinkerbellMachine.Spec.HardwareName = hw.Name
 	scope.tinkerbellMachine.Status.FailureDomain = hw.Labels[FailureDomainLabel]
+	// Read from the Hardware the machine holds, not from the machine's spec: whoever owns the
+	// Hardware may decide to take it back after it was selected.
+	scope.tinkerbellMachine.Status.Interruptible = ptr.To(hw.Labels[InterruptibleLabel] == interruptibleValue)
 	scope.tinkerbellMachine.Spec.ProviderID = fmt.Sprintf("%s://%s/%s", ProviderIDScheme, hw.Namespace, hw.Name)
 
 	// Persist the hardware's namespace as the target namespace for all
@@ -466,13 +478,20 @@ func (scope *machineReconcileScope) hardwareForMachine() (*tinkv2.Hardware, erro
 }
 
 // selectionRequirements are added to every required affinity term: the Hardware is not owned
-// yet and, for a machine placed in a failure domain, belongs to that domain. There is no
-// fallback to another domain, which would defeat spreading.
+// yet, is interruptible exactly when the machine asked for that and, for a machine placed in a
+// failure domain, belongs to that domain. There is no fallback to another domain, which would
+// defeat spreading, nor to Hardware of the other kind: a machine that must not be interrupted
+// never lands on Hardware that can be taken back, and interruptible machines leave the rest alone.
 func (scope *machineReconcileScope) selectionRequirements() []metav1.LabelSelectorRequirement {
-	requirements := []metav1.LabelSelectorRequirement{{
-		Key:      HardwareOwnerNameLabel,
-		Operator: metav1.LabelSelectorOpDoesNotExist,
-	}}
+	interruptible := metav1.LabelSelectorOpNotIn
+	if scope.tinkerbellMachine.Spec.Interruptible {
+		interruptible = metav1.LabelSelectorOpIn
+	}
+
+	requirements := []metav1.LabelSelectorRequirement{
+		{Key: HardwareOwnerNameLabel, Operator: metav1.LabelSelectorOpDoesNotExist},
+		{Key: InterruptibleLabel, Operator: interruptible, Values: []string{interruptibleValue}},
+	}
 
 	if domain := scope.failureDomain(); domain != "" {
 		requirements = append(requirements, metav1.LabelSelectorRequirement{

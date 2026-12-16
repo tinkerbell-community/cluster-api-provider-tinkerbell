@@ -1264,6 +1264,12 @@ spec:
                       type: object
                     type: array
                 type: object
+              interruptible:
+                description: |-
+                  Interruptible makes the machine use Hardware that can be taken back at any time: Hardware
+                  labelled infrastructure.cluster.x-k8s.io/interruptible=true, and no other. A machine that
+                  does not set it never selects such Hardware. Immutable once Hardware is selected.
+                type: boolean
               providerID:
                 description: 'ProviderID identifies the pool. It is informational:
                   it names no infrastructure.'

@@ -2121,6 +2121,12 @@ spec:
                   Set by the controller during hardware selection — not user-configurable.
                   Immutable once set (enforced by webhook).
                 type: string
+              interruptible:
+                description: |-
+                  Interruptible makes the machine use Hardware that can be taken back at any time: Hardware
+                  labelled infrastructure.cluster.x-k8s.io/interruptible=true, and no other. A machine that
+                  does not set it never selects such Hardware. Immutable once Hardware is selected.
+                type: boolean
               providerID:
                 description: |-
                   ProviderID is the unique identifier for this machine instance.
@@ -2872,6 +2878,13 @@ spec:
                       NOTE: this field is part of the Cluster API contract, and it is used to orchestrate initial Machine provisioning.
                     type: boolean
                 type: object
+              interruptible:
+                description: |-
+                  Interruptible reports that the selected Hardware can be taken back at any time: it carries
+                  the label infrastructure.cluster.x-k8s.io/interruptible=true. Cluster API then labels the
+                  machine's Node cluster.x-k8s.io/interruptible.
+                  NOTE: this field is part of the Cluster API contract.
+                type: boolean
               provisioningAttempts:
                 description: |-
                   ProvisioningAttempts is how many Workflows CAPT has created to provision this machine. A

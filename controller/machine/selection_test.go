@@ -150,3 +150,105 @@ func TestNoHardwareInFailureDomain(t *testing.T) {
 	g.Expect(selected.Reason).To(Equal(infrastructurev1.NoHardwareAvailableReason))
 	g.Expect(selected.Message).To(ContainSubstring("rack-b"))
 }
+
+func interruptibleHardware(name, value string) *tinkv2.Hardware {
+	return selectionHardware(name, map[string]string{InterruptibleLabel: value}, nil)
+}
+
+func TestHardwareForMachineKeepsInterruptibleHardwareApart(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a_machine_that_did_not_ask_never_takes_interruptible_hardware", func(t *testing.T) {
+		t.Parallel()
+		g := NewWithT(t)
+
+		// Sorted by name, the interruptible one would be chosen first.
+		cl := newHardwareTestClient(g, interruptibleHardware("a-borrowed", "true"), selectionHardware("b-owned", nil, nil))
+
+		hw, err := selectionScope(cl).hardwareForMachine()
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(hw.Name).To(Equal("b-owned"))
+	})
+
+	t.Run("an_interruptible_machine_only_takes_interruptible_hardware", func(t *testing.T) {
+		t.Parallel()
+		g := NewWithT(t)
+
+		// Sorted by name, the one that cannot be taken back would be chosen first.
+		cl := newHardwareTestClient(g, selectionHardware("a-owned", nil, nil), interruptibleHardware("b-borrowed", "true"))
+
+		scope := selectionScope(cl)
+		scope.tinkerbellMachine.Spec.Interruptible = true
+
+		hw, err := scope.hardwareForMachine()
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(hw.Name).To(Equal("b-borrowed"))
+	})
+
+	t.Run("only_the_value_true_marks_hardware_interruptible", func(t *testing.T) {
+		t.Parallel()
+		g := NewWithT(t)
+
+		cl := newHardwareTestClient(g, interruptibleHardware("a-owned", "false"))
+
+		hw, err := selectionScope(cl).hardwareForMachine()
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(hw.Name).To(Equal("a-owned"))
+
+		scope := selectionScope(cl)
+		scope.tinkerbellMachine.Spec.Interruptible = true
+
+		_, err = scope.hardwareForMachine()
+		g.Expect(err).To(MatchError(ErrNoHardwareAvailable))
+	})
+
+	t.Run("it_applies_to_every_required_affinity_term", func(t *testing.T) {
+		t.Parallel()
+		g := NewWithT(t)
+
+		borrowed := interruptibleHardware("a-borrowed", "true")
+		borrowed.Labels["role"] = "gpu"
+
+		cl := newHardwareTestClient(g, borrowed)
+
+		scope := selectionScope(cl)
+		scope.tinkerbellMachine.Spec.HardwareAffinity = &infrastructurev1.HardwareAffinity{
+			Required: []infrastructurev1.HardwareAffinityTerm{
+				{LabelSelector: metav1.LabelSelector{MatchLabels: map[string]string{"role": "worker"}}},
+				{LabelSelector: metav1.LabelSelector{MatchLabels: map[string]string{"role": "gpu"}}},
+			},
+		}
+
+		_, err := scope.hardwareForMachine()
+		g.Expect(err).To(MatchError(ErrNoHardwareAvailable))
+	})
+}
+
+func TestNoHardwareMessageSaysWhichKindWasLookedFor(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		interruptible bool
+		want          string
+	}{
+		"interruptible":     {interruptible: true, want: "no unclaimed interruptible Hardware (label " + InterruptibleLabel + "=true)"},
+		"not interruptible": {want: "no unclaimed Hardware matches"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := NewWithT(t)
+
+			scope := selectionScope(newHardwareTestClient(g))
+			scope.tinkerbellMachine.Spec.Interruptible = tc.interruptible
+
+			_, err := scope.hardwareForMachine()
+			g.Expect(err).To(MatchError(ErrNoHardwareAvailable))
+
+			scope.reportHardwareSelection(err)
+
+			selected := conditions.Get(scope.tinkerbellMachine, infrastructurev1.HardwareSelectedCondition)
+			g.Expect(selected).NotTo(BeNil())
+			g.Expect(selected.Message).To(ContainSubstring(tc.want))
+		})
+	}
+}

@@ -74,12 +74,17 @@ func (scope *machineReconcileScope) reportHardwareSelection(err error) {
 
 // noHardwareMessage says what selection looked for when it found nothing.
 func (scope *machineReconcileScope) noHardwareMessage() string {
-	if domain := scope.failureDomain(); domain != "" {
-		return fmt.Sprintf("no unclaimed Hardware in failure domain %q (label %s) matches the machine's hardwareAffinity",
-			domain, FailureDomainLabel)
+	kind := "Hardware"
+	if scope.tinkerbellMachine.Spec.Interruptible {
+		kind = fmt.Sprintf("interruptible Hardware (label %s=%s)", InterruptibleLabel, interruptibleValue)
 	}
 
-	return "no unclaimed Hardware matches the machine's hardwareAffinity"
+	if domain := scope.failureDomain(); domain != "" {
+		return fmt.Sprintf("no unclaimed %s in failure domain %q (label %s) matches the machine's hardwareAffinity",
+			kind, domain, FailureDomainLabel)
+	}
+
+	return fmt.Sprintf("no unclaimed %s matches the machine's hardwareAffinity", kind)
 }
 
 // reportWorkflow records the Provisioned condition for the Workflow's state.

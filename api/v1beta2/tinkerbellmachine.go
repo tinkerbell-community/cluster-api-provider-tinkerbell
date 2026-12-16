@@ -111,6 +111,12 @@ type TinkerbellMachineConfig struct {
 	// +optional
 	HardwareAffinity *HardwareAffinity `json:"hardwareAffinity,omitempty"`
 
+	// Interruptible makes the machine use Hardware that can be taken back at any time: Hardware
+	// labelled infrastructure.cluster.x-k8s.io/interruptible=true, and no other. A machine that
+	// does not set it never selects such Hardware. Immutable once Hardware is selected.
+	// +optional
+	Interruptible bool `json:"interruptible,omitempty"`
+
 	// BootOptions are options that control the booting of Hardware. They apply to a template,
 	// and to tasks whose entries set no bootOptions, where they go on the first entry.
 	// +optional
@@ -246,6 +252,13 @@ type TinkerbellMachineStatus struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=256
 	FailureDomain string `json:"failureDomain,omitempty"`
+
+	// Interruptible reports that the selected Hardware can be taken back at any time: it carries
+	// the label infrastructure.cluster.x-k8s.io/interruptible=true. Cluster API then labels the
+	// machine's Node cluster.x-k8s.io/interruptible.
+	// NOTE: this field is part of the Cluster API contract.
+	// +optional
+	Interruptible *bool `json:"interruptible,omitempty"`
 
 	// ProvisioningAttempts is how many Workflows CAPT has created to provision this machine. A
 	// Workflow that fails or times out is recreated until --max-provisioning-attempts is reached.

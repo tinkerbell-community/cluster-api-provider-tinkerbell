@@ -187,3 +187,41 @@ func Test_tinkerbell_machine_address_from_pool_is_immutable_once_hardware_is_sel
 		g.Expect(err).NotTo(HaveOccurred())
 	})
 }
+
+// Hardware is selected once, by what the machine asked for at that time. Changing the request
+// afterwards would leave the machine on Hardware of the other kind.
+func Test_tinkerbell_machine_interruptible_is_immutable_once_hardware_is_selected(t *testing.T) {
+	t.Parallel()
+
+	machine := func(interruptible bool, hardwareName string) *v1beta2.TinkerbellMachine {
+		return &v1beta2.TinkerbellMachine{Spec: v1beta2.TinkerbellMachineSpec{
+			TinkerbellMachineConfig: v1beta2.TinkerbellMachineConfig{Interruptible: interruptible},
+			HardwareName:            hardwareName,
+		}}
+	}
+
+	t.Run("allowed_before_hardware_selection", func(t *testing.T) {
+		t.Parallel()
+		g := NewWithT(t)
+
+		_, err := (&webhooks.TinkerbellMachine{}).ValidateUpdate(context.Background(), machine(false, ""), machine(true, ""))
+		g.Expect(err).NotTo(HaveOccurred())
+	})
+
+	t.Run("rejected_after_hardware_selection", func(t *testing.T) {
+		t.Parallel()
+		g := NewWithT(t)
+
+		_, err := (&webhooks.TinkerbellMachine{}).ValidateUpdate(context.Background(), machine(false, "hw"), machine(true, "hw"))
+		g.Expect(err).To(HaveOccurred())
+		g.Expect(err.Error()).To(ContainSubstring("spec.interruptible"))
+	})
+
+	t.Run("unchanged_is_fine_after_hardware_selection", func(t *testing.T) {
+		t.Parallel()
+		g := NewWithT(t)
+
+		_, err := (&webhooks.TinkerbellMachine{}).ValidateUpdate(context.Background(), machine(true, "hw"), machine(true, "hw"))
+		g.Expect(err).NotTo(HaveOccurred())
+	})
+}

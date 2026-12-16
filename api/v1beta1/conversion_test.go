@@ -463,6 +463,60 @@ func TestFailureDomainsSurviveRoundTrip(t *testing.T) {
 	})
 }
 
+// v1beta1 has no interruptible field, in the spec or in the status.
+func TestInterruptibleSurvivesRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	t.Run("TinkerbellMachine", func(t *testing.T) {
+		t.Parallel()
+
+		interruptible := true
+
+		want := &infrav2.TinkerbellMachine{}
+		want.Spec.Interruptible = true
+		want.Status.Interruptible = &interruptible
+
+		spoke := &TinkerbellMachine{}
+		if err := ConvertMachineFromHub(spoke, want); err != nil {
+			t.Fatalf("ConvertMachineFromHub: %v", err)
+		}
+
+		got := &infrav2.TinkerbellMachine{}
+		if err := ConvertMachineToHub(spoke, got); err != nil {
+			t.Fatalf("ConvertMachineToHub: %v", err)
+		}
+
+		if !got.Spec.Interruptible {
+			t.Error("spec.interruptible lost")
+		}
+
+		if got.Status.Interruptible == nil || !*got.Status.Interruptible {
+			t.Errorf("status.interruptible lost: got %v", got.Status.Interruptible)
+		}
+	})
+
+	t.Run("TinkerbellMachineTemplate", func(t *testing.T) {
+		t.Parallel()
+
+		want := &infrav2.TinkerbellMachineTemplate{}
+		want.Spec.Template.Spec.Interruptible = true
+
+		spoke := &TinkerbellMachineTemplate{}
+		if err := ConvertMachineTemplateFromHub(spoke, want); err != nil {
+			t.Fatalf("ConvertMachineTemplateFromHub: %v", err)
+		}
+
+		got := &infrav2.TinkerbellMachineTemplate{}
+		if err := ConvertMachineTemplateToHub(spoke, got); err != nil {
+			t.Fatalf("ConvertMachineTemplateToHub: %v", err)
+		}
+
+		if !got.Spec.Template.Spec.Interruptible {
+			t.Error("spec.template.spec.interruptible lost")
+		}
+	})
+}
+
 func TestNodeLabelSyncSurvivesRoundTrip(t *testing.T) {
 	t.Parallel()
 
