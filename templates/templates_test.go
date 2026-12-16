@@ -32,6 +32,7 @@ import (
 	. "github.com/onsi/gomega" //nolint:revive // one day we will remove gomega
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	bootstrapv1 "sigs.k8s.io/cluster-api/api/bootstrap/kubeadm/v1beta2"
@@ -80,7 +81,11 @@ func currentScheme(g Gomega) *runtime.Scheme {
 
 // render reads a template the way clusterctl generate cluster does, and decodes its objects. An
 // object of a version or with a field the current API does not have fails the test.
-func render(g Gomega, scheme *runtime.Scheme, file string) []client.Object {
+//
+// The objects are returned as the template wrote them, not as their Go types: encoding a typed
+// object drops what its type omits, an empty struct for one, and the API server would be sent
+// something other than what a user applies.
+func render(g Gomega, scheme *runtime.Scheme, file string) []*unstructured.Unstructured {
 	data, err := os.ReadFile(file) //nolint:gosec // a test reading the templates next to it
 	g.Expect(err).NotTo(HaveOccurred())
 
@@ -98,7 +103,7 @@ func render(g Gomega, scheme *runtime.Scheme, file string) []client.Object {
 		return []byte(value)
 	})
 
-	var objects []client.Object
+	var objects []*unstructured.Unstructured
 
 	reader := utilyaml.NewYAMLReader(bufio.NewReader(bytes.NewReader(data)))
 
@@ -116,12 +121,12 @@ func render(g Gomega, scheme *runtime.Scheme, file string) []client.Object {
 		gvk := meta.GroupVersionKind()
 		g.Expect(scheme.Recognizes(gvk)).To(BeTrue(), "%s: %s is not a current API version", file, gvk)
 
-		decoded, err := scheme.New(gvk)
+		typed, err := scheme.New(gvk)
 		g.Expect(err).NotTo(HaveOccurred())
-		g.Expect(yaml.UnmarshalStrict(doc, decoded)).To(Succeed(), "%s: %s", file, gvk)
+		g.Expect(yaml.UnmarshalStrict(doc, typed)).To(Succeed(), "%s: %s", file, gvk)
 
-		object, ok := decoded.(client.Object)
-		g.Expect(ok).To(BeTrue())
+		object := &unstructured.Unstructured{}
+		g.Expect(yaml.Unmarshal(doc, &object.Object)).To(Succeed())
 
 		object.SetNamespace(metav1.NamespaceDefault)
 
@@ -226,7 +231,7 @@ func Test_Templates_are_accepted_by_the_API_server(t *testing.T) {
 		// The templates share object names, so each is only tried, not stored.
 		for _, object := range render(g, scheme, file) {
 			g.Expect(c.Create(t.Context(), object, client.DryRunAll)).To(Succeed(),
-				"%s: %s %s", file, object.GetObjectKind().GroupVersionKind().Kind, object.GetName())
+				"%s: %s %s", file, object.GetKind(), object.GetName())
 		}
 	}
 }

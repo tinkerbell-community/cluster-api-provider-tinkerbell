@@ -26,8 +26,6 @@ spec:
           # until we have Tinkerbell CCM.
           - name: provider-id
             value: "PROVIDER_ID"
-    # This key is required by 'kubeadm init'.
-    clusterConfiguration: {}
     joinConfiguration:
       nodeRegistration:
         ignorePreflightErrors:
