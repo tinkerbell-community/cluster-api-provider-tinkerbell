@@ -73,11 +73,22 @@ be remediated, the pool deletes its Machine and creates a replacement, as a Mach
 MachineDeployment. Cluster API leaves this to the pool; it does not remediate MachinePool Machines
 itself.
 
+With a `TinkerbellRemediationTemplate` on the health check, a replica is power cycled first and
+only replaced when that does not bring its node back. See [REMEDIATION.md](REMEDIATION.md).
+
+## Failure domains
+
+Replicas are not spread across failure domains. Cluster API places no MachinePool Machine in a
+domain, so a replica takes any free Hardware that matches the pool's affinity. To keep a pool in
+one domain, select on the Hardware's `infrastructure.cluster.x-k8s.io/failure-domain` label in
+`hardwareAffinity`, and use one pool per domain to spread. See
+[FAILURE-DOMAINS.md](FAILURE-DOMAINS.md).
+
 ## Rollouts
 
 A replica is replaced when either of these no longer matches the pool:
 
-- its configuration: every `TinkerbellMachine` field the pool sets;
+- its configuration: every `TinkerbellMachine` field the pool sets, except `deprovision`;
 - its installer image, when the bootstrap provider records one. The Talos bootstrap provider
   (CABPT) records the image it pins on the bootstrap data Secret as the
   `bootstrap.cluster.x-k8s.io/installer-image` annotation. A new Talos version, or a new
@@ -87,6 +98,10 @@ The pool replaces one replica at a time and never runs more replicas than reques
 one outdated replica, creates its replacement straight away, and waits until the replacement is
 provisioned and nothing else is deleting before it moves on. Replacing a replica needs free
 Hardware for the replacement, as provisioning any new Machine does.
+
+`deprovision` is the exception because its Tasks run only when a replica is deleted. The pool
+copies a change to its replicas in place, so the next deletion of each uses the new Tasks. See
+[DEPROVISIONING.md](DEPROVISIONING.md).
 
 Nothing else rolls the replicas. In particular CAPT does not re-image a replica for a new
 Kubernetes version; a bootstrap provider that updates nodes in place (CABPT does) applies that.

@@ -557,6 +557,33 @@ func TestConfigurationChangeReplacesOneReplicaAtATime(t *testing.T) {
 	f.g.Expect(f.deletedMachines()).To(Equal([]string{remaining}))
 }
 
+func TestDeprovisionChangeUpdatesReplicasInPlace(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, fixtureOptions{replicas: 2})
+	f.reconcile()
+	f.adopt()
+	f.provision()
+
+	deprovision := &infrastructurev1.Deprovision{
+		Tasks:          []infrastructurev1.MachineTask{{Name: "wipe"}},
+		TimeoutSeconds: 600,
+	}
+
+	pool := f.pool()
+	pool.Spec.Deprovision = deprovision
+	f.g.Expect(f.cl.Update(context.Background(), pool)).To(Succeed())
+	f.reconcile()
+
+	f.g.Expect(f.deletedMachines()).To(BeEmpty(), "deprovision Tasks run at deletion, so no replica is replaced for them")
+
+	for _, tm := range f.members() {
+		f.g.Expect(tm.Spec.Deprovision).To(Equal(deprovision), "replica %s", tm.Name)
+	}
+
+	f.g.Expect(f.pool().Status.UpToDateReplicas).To(BeEquivalentTo(2))
+}
+
 func TestInstallerImageChangeReplacesReplicas(t *testing.T) {
 	t.Parallel()
 

@@ -26,6 +26,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/controllers/clustercache"
 	"sigs.k8s.io/cluster-api/util"
@@ -184,41 +185,9 @@ func (r *TinkerbellMachineReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		return ctrl.Result{}, err
 	}
 
-	// A MachinePool member's Machine names its bootstrap data and version on the pool.
-	resolved, reason, err := scope.poolMemberMachine(machine)
-	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("resolving MachinePool: %w", err)
-	}
-
-	// Deleting needs neither bootstrap data nor a version, which a MachinePool member whose Node
-	// never registered does not have, so it does not wait for them.
-	if machine != nil && scope.MachineScheduledForDeletion() {
-		// The deprovision Workflow renders the machine variables, which need the Machine: as a
-		// pool member reads it, unless its MachinePool is already gone.
-		scope.machine = machine
-		if resolved != nil {
-			scope.machine = resolved
-		}
-
-		err := scope.DeleteMachineWithDependencies()
-
-		return ctrl.Result{RequeueAfter: scope.requeueAfter}, err
-	}
-
-	machine = resolved
-
-	if reason == "" {
-		// Validate the Machine is ready for full reconciliation.
-		reason, err = isMachineReady(machine)
-		if err != nil {
-			return ctrl.Result{}, fmt.Errorf("validating Machine object: %w", err)
-		}
-	}
-
-	if reason != "" {
-		log.Info("machine is not ready yet", "reason", reason)
-
-		return ctrl.Result{}, nil
+	machine, result, err := scope.deleteOrAwaitMachine(machine)
+	if result != nil || err != nil {
+		return ptr.Deref(result, ctrl.Result{}), err
 	}
 
 	// We need a bootstrap cloud config secret to bootstrap the node so we can't proceed without it.
@@ -265,6 +234,48 @@ func (r *TinkerbellMachineReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	}
 
 	return ctrl.Result{RequeueAfter: scope.requeueAfter}, nil
+}
+
+// deleteOrAwaitMachine handles what comes before provisioning. It deletes a TinkerbellMachine
+// that is going away, and otherwise returns its Machine once that is ready to provision from: as
+// a MachinePool member reads it, when it is one. A non-nil result ends the reconcile.
+func (scope *machineReconcileScope) deleteOrAwaitMachine(machine *clusterv1.Machine) (*clusterv1.Machine, *ctrl.Result, error) {
+	// A MachinePool member's Machine names its bootstrap data and version on the pool.
+	resolved, reason, err := scope.poolMemberMachine(machine)
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolving MachinePool: %w", err)
+	}
+
+	// Deleting needs neither bootstrap data nor a version, which a MachinePool member whose Node
+	// never registered does not have, so it does not wait for them.
+	if machine != nil && scope.MachineScheduledForDeletion() {
+		// The deprovision Workflow renders the machine variables, which need the Machine: as a
+		// pool member reads it, unless its MachinePool is already gone.
+		scope.machine = machine
+		if resolved != nil {
+			scope.machine = resolved
+		}
+
+		err := scope.DeleteMachineWithDependencies()
+
+		return nil, &ctrl.Result{RequeueAfter: scope.requeueAfter}, err
+	}
+
+	if reason == "" {
+		// Validate the Machine is ready for full reconciliation.
+		reason, err = isMachineReady(resolved)
+		if err != nil {
+			return nil, nil, fmt.Errorf("validating Machine object: %w", err)
+		}
+	}
+
+	if reason != "" {
+		scope.log.Info("machine is not ready yet", "reason", reason)
+
+		return nil, &ctrl.Result{}, nil
+	}
+
+	return resolved, nil, nil
 }
 
 // SetupWithManager configures reconciler with a given manager.

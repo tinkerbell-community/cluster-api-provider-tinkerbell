@@ -216,6 +216,10 @@ func (r *TinkerbellMachinePoolReconciler) reconcileNormal(
 		return err
 	}
 
+	if err := r.syncDeprovision(ctx, log, pool, members); err != nil {
+		return err
+	}
+
 	desired := int(ptr.Deref(machinePool.Spec.Replicas, 1))
 
 	if reason != "" {
@@ -321,7 +325,7 @@ func (r *TinkerbellMachinePoolReconciler) newMember(
 		deleting: !tm.DeletionTimestamp.IsZero(),
 		provisioned: tm.Status.Ready ||
 			(tm.Status.Initialization != nil && ptr.Deref(tm.Status.Initialization.Provisioned, false)),
-		upToDate: apiequality.Semantic.DeepEqual(tm.Spec.TinkerbellMachineConfig, pool.Spec.TinkerbellMachineConfig) &&
+		upToDate: configMatches(tm, pool) &&
 			(image == "" || tm.Annotations[infrastructurev1.PoolInstallerImageAnnotation] == image),
 	}
 
@@ -332,6 +336,42 @@ func (r *TinkerbellMachinePoolReconciler) newMember(
 	}
 
 	return m, nil
+}
+
+// configMatches reports whether tm has the pool's configuration, leaving out what the pool
+// updates on a replica in place (see syncDeprovision).
+func configMatches(tm *infrastructurev1.TinkerbellMachine, pool *infrastructurev1.TinkerbellMachinePool) bool {
+	have, want := tm.Spec.TinkerbellMachineConfig.DeepCopy(), pool.Spec.TinkerbellMachineConfig.DeepCopy()
+	have.Deprovision, want.Deprovision = nil, nil
+
+	return apiequality.Semantic.DeepEqual(have, want)
+}
+
+// syncDeprovision copies the pool's deprovision Tasks to its replicas. They run only when a
+// replica is deleted, so a change needs no replacement, and a replica replaced for it would
+// still be deprovisioned the old way. A replica already being deleted keeps what it has.
+func (r *TinkerbellMachinePoolReconciler) syncDeprovision(
+	ctx context.Context,
+	log logr.Logger,
+	pool *infrastructurev1.TinkerbellMachinePool,
+	members []member,
+) error {
+	for _, m := range members {
+		if m.deleting || apiequality.Semantic.DeepEqual(m.tm.Spec.Deprovision, pool.Spec.Deprovision) {
+			continue
+		}
+
+		before := m.tm.DeepCopy()
+		m.tm.Spec.Deprovision = pool.Spec.Deprovision.DeepCopy()
+
+		if err := r.Patch(ctx, m.tm, client.MergeFrom(before)); err != nil {
+			return fmt.Errorf("updating the deprovision Tasks of TinkerbellMachine %s: %w", m.tm.Name, err)
+		}
+
+		log.Info("Updated the deprovision Tasks of a replica", "tinkerbellMachine", m.tm.Name)
+	}
+
+	return nil
 }
 
 func ownedBy(tm *infrastructurev1.TinkerbellMachine, pool *infrastructurev1.TinkerbellMachinePool) bool {
