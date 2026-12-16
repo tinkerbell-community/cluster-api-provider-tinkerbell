@@ -10,7 +10,7 @@ pool controller only when the `MachinePool` CRD is installed. Machine pools need
 later and, for Talos, CABPT v0.12.0 or later.
 
 ```yaml
-apiVersion: cluster.x-k8s.io/v1beta1
+apiVersion: cluster.x-k8s.io/v1beta2
 kind: MachinePool
 metadata:
   name: pool-a
@@ -23,11 +23,11 @@ spec:
       version: v1.37.0
       bootstrap:
         configRef:
-          apiVersion: bootstrap.cluster.x-k8s.io/v1beta1
+          apiGroup: bootstrap.cluster.x-k8s.io
           kind: TalosConfig
           name: pool-a
       infrastructureRef:
-        apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+        apiGroup: infrastructure.cluster.x-k8s.io
         kind: TinkerbellMachinePool
         name: pool-a
 ---
