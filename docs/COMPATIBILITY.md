@@ -28,6 +28,8 @@ Machines provisioned from `tasks` never need the Template CRD.
 
 | CAPT | Tinkerbell (tinkerbell-community) |
 | ---- | --------------------------------- |
+| v0.14.0 | v0.29.0 or later, as v0.13.0. Built against Cluster API v1.15; see [What Changed in v0.14.x](#what-changed-in-v014x-cluster-api-v115) |
+| v0.13.1 | v0.29.0 or later, as v0.13.0. Lets the manager patch bmc Jobs, without which a paused machine that owns one could not be moved |
 | v0.13.0 | v0.29.0 or later, as v0.12.0. Adds machine pools, failure domains, `TinkerbellRemediation`, `deprovision`, provisioning retries and `reuseInstalledImage`. Remediation and deprovisioning rely on v0.29.0's one Job at a time per BMC and one Workflow at a time per Hardware |
 | v0.12.0 | v0.29.0 or later, and nothing earlier: v0.29.0 reshaped `v1alpha2` to upstream's types (Workflow `spec.tasks[].target`, Hardware `spec.agent`, `Succeeded` condition); built against API module v0.29.0. Upgrade with CAPT scaled to zero: Tinkerbell v0.29.0 first (its startup migration rewrites stored objects), then CAPT v0.12.0. `references` need the Hardware in the machine's namespace, and referenced Tasks the Workflow's |
 | v0.11.0 | v0.27.0 or later (tested with v0.28.6); adds `references` and `vars`, whose references need a Tinkerbell allow rule and read access to the kinds they name |
