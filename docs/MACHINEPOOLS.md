@@ -62,8 +62,16 @@ The pool waits until the `MachinePool` has bootstrap data before it creates any 
   that matches its affinity. A replica stays unprovisioned while no Hardware is free.
 - **Down:** the pool deletes the `Machine` of each excess replica. Cluster API drains the node
   and deletes the `TinkerbellMachine`, which deprovisions its Hardware as usual. The pool removes
-  first the Machines marked with `cluster.x-k8s.io/delete-machine`, then replicas that never
-  provisioned, then outdated ones, then the newest.
+  first the Machines marked with `cluster.x-k8s.io/delete-machine`, then unhealthy ones, then
+  replicas that never provisioned, then outdated ones, then the newest.
+
+## Health checks
+
+A `MachineHealthCheck` can watch the replicas: Cluster API copies the MachinePool template's
+labels to each replica's Machine, so select on those. When the health check asks for a replica to
+be remediated, the pool deletes its Machine and creates a replacement, as a MachineSet does for a
+MachineDeployment. Cluster API leaves this to the pool; it does not remediate MachinePool Machines
+itself.
 
 ## Rollouts
 

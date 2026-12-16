@@ -40,6 +40,7 @@ import (
 	"k8s.io/utils/ptr"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/util"
+	"sigs.k8s.io/cluster-api/util/collections"
 	"sigs.k8s.io/cluster-api/util/conditions"
 	"sigs.k8s.io/cluster-api/util/labels/format"
 	"sigs.k8s.io/cluster-api/util/patch"
@@ -172,6 +173,10 @@ type member struct {
 	// deleteRequested is set when the Machine carries clusterv1.DeleteMachineAnnotation, as the
 	// cluster autoscaler does on the node it scales down.
 	deleteRequested bool
+
+	// unhealthy is set when a MachineHealthCheck found the Machine unhealthy and left its
+	// remediation to the Machine's owner, which for a MachinePool Machine is this controller.
+	unhealthy bool
 }
 
 func (r *TinkerbellMachinePoolReconciler) reconcileNormal(
@@ -224,6 +229,10 @@ func (r *TinkerbellMachinePoolReconciler) reconcileNormal(
 		})
 
 		return nil
+	}
+
+	if err := r.remediate(ctx, log, members); err != nil {
+		return err
 	}
 
 	if err := r.scale(ctx, log, cluster, machinePool, pool, members, desired, image); err != nil {
@@ -319,6 +328,7 @@ func (r *TinkerbellMachinePoolReconciler) newMember(
 	if machine != nil {
 		m.deleting = m.deleting || !machine.DeletionTimestamp.IsZero()
 		_, m.deleteRequested = machine.Annotations[clusterv1.DeleteMachineAnnotation]
+		m.unhealthy = collections.IsUnhealthyAndOwnerRemediated(machine)
 	}
 
 	return m, nil
@@ -386,10 +396,35 @@ func (r *TinkerbellMachinePoolReconciler) scale(
 	return r.removeMember(ctx, log, outdated[0], "it was created from an outdated configuration")
 }
 
+// remediate removes the replicas a MachineHealthCheck asks to be remediated, as a MachineSet
+// does: Cluster API leaves that to the owner of a MachinePool Machine. Their replacements are
+// created like any missing replica. It marks the members it removes as deleting.
+func (r *TinkerbellMachinePoolReconciler) remediate(ctx context.Context, log logr.Logger, members []member) error {
+	for i := range members {
+		m := &members[i]
+		if !m.unhealthy || m.deleting {
+			continue
+		}
+
+		if err := r.removeMember(ctx, log, *m, "a MachineHealthCheck found it unhealthy"); err != nil {
+			return err
+		}
+
+		m.deleting = true
+	}
+
+	return nil
+}
+
 // removalOrder sorts the replicas to remove first to the front: those whose Machine asks to be
-// deleted, then those not provisioned yet, then outdated ones, then the newest.
+// deleted, then unhealthy ones, then those not provisioned yet, then outdated ones, then the
+// newest.
 func removalOrder(a, b member) int {
 	if c := compareFirst(a.deleteRequested, b.deleteRequested); c != 0 {
+		return c
+	}
+
+	if c := compareFirst(a.unhealthy, b.unhealthy); c != 0 {
 		return c
 	}
 
@@ -620,7 +655,7 @@ func (r *TinkerbellMachinePoolReconciler) SetupWithManager(ctx context.Context, 
 			&infrastructurev1.TinkerbellMachine{},
 			handler.EnqueueRequestForOwner(scheme, mgr.GetRESTMapper(), &infrastructurev1.TinkerbellMachinePool{}),
 		).
-		// So do the Machines of replicas: their creation, deletion and delete annotation.
+		// So do the Machines of replicas: their creation, deletion, delete annotation and health.
 		Watches(
 			&clusterv1.Machine{},
 			handler.EnqueueRequestsFromMapFunc(r.machineToPool),

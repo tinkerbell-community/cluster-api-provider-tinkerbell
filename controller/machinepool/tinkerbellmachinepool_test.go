@@ -159,7 +159,7 @@ func newFixture(t *testing.T, opts fixtureOptions) *fixture {
 			secret,
 			pool,
 		).
-		WithStatusSubresource(&infrastructurev1.TinkerbellMachinePool{}, &infrastructurev1.TinkerbellMachine{}).
+		WithStatusSubresource(&infrastructurev1.TinkerbellMachinePool{}, &infrastructurev1.TinkerbellMachine{}, &clusterv1.Machine{}).
 		Build()
 
 	return &fixture{t: t, g: g, cl: cl, r: &TinkerbellMachinePoolReconciler{Client: cl}}
@@ -401,6 +401,57 @@ func TestScaleDownDeletesMachines(t *testing.T) {
 	f.g.Expect(f.deletedMachines()).To(HaveLen(2))
 }
 
+// markUnhealthy sets the conditions a MachineHealthCheck sets on a Machine it wants its owner to
+// remediate.
+func (f *fixture) markUnhealthy(name string) {
+	f.t.Helper()
+	ctx := context.Background()
+
+	machine := &clusterv1.Machine{}
+	f.g.Expect(f.cl.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: name}, machine)).To(Succeed())
+	machine.Status.Conditions = []metav1.Condition{
+		{Type: clusterv1.MachineHealthCheckSucceededCondition, Status: metav1.ConditionFalse, Reason: "UnhealthyNode"},
+		{Type: clusterv1.MachineOwnerRemediatedCondition, Status: metav1.ConditionFalse, Reason: "WaitingForRemediation"},
+	}
+	f.g.Expect(f.cl.Status().Update(ctx, machine)).To(Succeed())
+}
+
+func TestUnhealthyReplicaIsReplaced(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, fixtureOptions{replicas: 2})
+	f.reconcile()
+	f.adopt()
+	f.provision()
+
+	unhealthy := f.members()[0].Name
+	f.markUnhealthy(unhealthy)
+	f.reconcile()
+
+	f.g.Expect(f.deletedMachines()).To(ConsistOf(unhealthy), "a MachinePool Machine is remediated by its owner")
+	f.g.Expect(f.members()).To(HaveLen(3), "its replacement is created straight away")
+}
+
+func TestHealthCheckWithoutRemediationRequestRemovesNothing(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, fixtureOptions{replicas: 2})
+	f.reconcile()
+	f.adopt()
+	f.provision()
+
+	ctx := context.Background()
+	machine := &clusterv1.Machine{}
+	f.g.Expect(f.cl.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: f.members()[0].Name}, machine)).To(Succeed())
+	machine.Status.Conditions = []metav1.Condition{
+		{Type: clusterv1.MachineHealthCheckSucceededCondition, Status: metav1.ConditionFalse, Reason: "UnhealthyNode"},
+	}
+	f.g.Expect(f.cl.Status().Update(ctx, machine)).To(Succeed())
+	f.reconcile()
+
+	f.g.Expect(f.deletedMachines()).To(BeEmpty(), "only an OwnerRemediated request hands remediation to the pool")
+}
+
 func TestScaleDownWaitsForTheMachineOfAReplica(t *testing.T) {
 	t.Parallel()
 
@@ -442,6 +493,7 @@ func TestRemovalOrder(t *testing.T) {
 		m("outdated", at(2), func(m *member) { m.upToDate = false }),
 		m("provisioning", at(3), func(m *member) { m.provisioned = false }),
 		m("requested", at(0), func(m *member) { m.deleteRequested = true }),
+		m("unhealthy", at(4), func(m *member) { m.unhealthy = true }),
 	}
 
 	slices.SortFunc(members, removalOrder)
@@ -451,7 +503,7 @@ func TestRemovalOrder(t *testing.T) {
 		names = append(names, mem.tm.Name)
 	}
 
-	g.Expect(names).To(Equal([]string{"requested", "provisioning", "outdated", "new", "old"}))
+	g.Expect(names).To(Equal([]string{"requested", "unhealthy", "provisioning", "outdated", "new", "old"}))
 }
 
 func TestConfigurationChangeReplacesOneReplicaAtATime(t *testing.T) {
