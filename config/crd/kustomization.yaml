@@ -6,6 +6,8 @@ resources:
 - bases/infrastructure.cluster.x-k8s.io_tinkerbellclustertemplates.yaml
 - bases/infrastructure.cluster.x-k8s.io_tinkerbellmachines.yaml
 - bases/infrastructure.cluster.x-k8s.io_tinkerbellmachinetemplates.yaml
+- bases/infrastructure.cluster.x-k8s.io_tinkerbellmachinepools.yaml
+- bases/infrastructure.cluster.x-k8s.io_tinkerbellmachinepooltemplates.yaml
 - bases/infrastructure.cluster.x-k8s.io_tinkerbellremediations.yaml
 - bases/infrastructure.cluster.x-k8s.io_tinkerbellremediationtemplates.yaml
 # +kubebuilder:scaffold:crdkustomizeresource

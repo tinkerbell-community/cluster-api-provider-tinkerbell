@@ -55,6 +55,16 @@ func clusterTemplateWith(spec v1beta2.TinkerbellClusterSpec) *v1beta2.Tinkerbell
 	}}
 }
 
+func poolWith(config v1beta2.TinkerbellMachineConfig) *v1beta2.TinkerbellMachinePool {
+	return &v1beta2.TinkerbellMachinePool{Spec: v1beta2.TinkerbellMachinePoolSpec{TinkerbellMachineConfig: config}}
+}
+
+func poolTemplateWith(config v1beta2.TinkerbellMachineConfig) *v1beta2.TinkerbellMachinePoolTemplate {
+	return &v1beta2.TinkerbellMachinePoolTemplate{Spec: v1beta2.TinkerbellMachinePoolTemplateSpec{
+		Template: v1beta2.TinkerbellMachinePoolTemplateResource{Spec: config},
+	}}
+}
+
 func machineWith(config v1beta2.TinkerbellMachineConfig) *v1beta2.TinkerbellMachine {
 	return &v1beta2.TinkerbellMachine{Spec: v1beta2.TinkerbellMachineSpec{TinkerbellMachineConfig: config}}
 }
@@ -184,6 +194,27 @@ func rejectedObjects() []rejectedObject {
 			want: "taskInline cannot set references",
 		},
 		{
+			name: "machine pool with tasks and templateInline",
+			obj:  poolWith(v1beta2.TinkerbellMachineConfig{Tasks: []v1beta2.MachineTask{inlineEntry("a")}, TemplateInline: "t"}),
+			want: sourceRuleMessage,
+		},
+		{
+			name: "machine pool template with tasks and templateRef",
+			obj: poolTemplateWith(v1beta2.TinkerbellMachineConfig{
+				Tasks:       []v1beta2.MachineTask{inlineEntry("a")},
+				TemplateRef: &v1beta2.ObjectRef{Name: "t"},
+			}),
+			want: sourceRuleMessage,
+		},
+		{
+			name: "machine pool with an empty provider ID in its list",
+			obj: &v1beta2.TinkerbellMachinePool{Spec: v1beta2.TinkerbellMachinePoolSpec{
+				TinkerbellMachineConfig: v1beta2.TinkerbellMachineConfig{Tasks: []v1beta2.MachineTask{inlineEntry("a")}},
+				ProviderIDList:          []string{""},
+			}},
+			want: "should be at least 1 chars long",
+		},
+		{
 			name: "entry with the legacy iso boot mode",
 			obj:  machineWith(v1beta2.TinkerbellMachineConfig{Tasks: []v1beta2.MachineTask{bootISO}}),
 			want: "Unsupported value",
@@ -249,6 +280,15 @@ func acceptedObjects() []acceptedObject {
 		},
 		{name: "cluster with a mixed list", obj: &v1beta2.TinkerbellCluster{Spec: v1beta2.TinkerbellClusterSpec{Tasks: mixed}}},
 		{name: "cluster template with a mixed list", obj: clusterTemplateWith(v1beta2.TinkerbellClusterSpec{Tasks: mixed})},
+		{name: "machine pool with a mixed list", obj: poolWith(v1beta2.TinkerbellMachineConfig{Tasks: mixed})},
+		{name: "machine pool template with a mixed list", obj: poolTemplateWith(v1beta2.TinkerbellMachineConfig{Tasks: mixed})},
+		{
+			name: "machine pool with provider IDs",
+			obj: &v1beta2.TinkerbellMachinePool{Spec: v1beta2.TinkerbellMachinePoolSpec{
+				TinkerbellMachineConfig: v1beta2.TinkerbellMachineConfig{Tasks: mixed},
+				ProviderIDList:          []string{"tinkerbell://hw/a", "tinkerbell://hw/b"},
+			}},
+		},
 		{name: "machine with templateInline only", obj: machineWith(v1beta2.TinkerbellMachineConfig{TemplateInline: "t"})},
 		{
 			name: "machine with tasks, references and vars",

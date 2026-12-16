@@ -1,0 +1,122 @@
+kind: KubeadmControlPlane
+apiVersion: controlplane.cluster.x-k8s.io/v1beta1
+metadata:
+  name: "${CLUSTER_NAME}-control-plane"
+spec:
+  version: ${KUBERNETES_VERSION}
+  replicas: ${CONTROL_PLANE_MACHINE_COUNT}
+  machineTemplate:
+    infrastructureRef:
+      apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+      kind: TinkerbellMachineTemplate
+      name: ${CLUSTER_NAME}-control-plane
+  kubeadmConfigSpec:
+    preKubeadmCommands:
+      - mkdir -p /etc/kubernetes/manifests && ctr images pull ghcr.io/kube-vip/kube-vip:v0.9.2 && ctr run --rm --net-host ghcr.io/kube-vip/kube-vip:v0.9.2 vip /kube-vip manifest pod --arp --interface $(ip -4 -j route list default | jq -r .[0].dev) --address ${CONTROL_PLANE_VIP} --controlplane --leaderElection > /etc/kubernetes/manifests/kube-vip.yaml
+    # initConfiguration and joinConfiguration must be in sync to have the same features
+    # for both cluster bootstrapping and new controller nodes joining.
+    #
+    # This is not super important at the moment, as Tinkerbell provider only supports
+    # single controller node.
+    initConfiguration:
+      nodeRegistration:
+        kubeletExtraArgs:
+          # This field is replaced by controller when rendering cloud-init config
+          # until we have Tinkerbell CCM.
+          provider-id: "PROVIDER_ID"
+    # This key is required by 'kubeadm init'.
+    clusterConfiguration: {}
+    joinConfiguration:
+      nodeRegistration:
+        ignorePreflightErrors:
+          - DirAvailable--etc-kubernetes-manifests
+        kubeletExtraArgs:
+          # This field is replaced by controller when rendering cloud-init config
+          # until we have Tinkerbell CCM.
+          provider-id: "PROVIDER_ID"
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: TinkerbellMachineTemplate
+metadata:
+  name: "${CLUSTER_NAME}-control-plane"
+spec:
+  template:
+    spec: {}
+---
+apiVersion: cluster.x-k8s.io/v1beta1
+kind: Cluster
+metadata:
+  name: "${CLUSTER_NAME}"
+spec:
+  controlPlaneEndpoint:
+    host: "${CONTROL_PLANE_VIP}"
+    port: 6443
+  clusterNetwork:
+    pods:
+      cidrBlocks:
+        - ${POD_CIDR:=192.168.0.0/16}
+    services:
+      cidrBlocks:
+        - ${SERVICE_CIDR:=172.26.0.0/16}
+  infrastructureRef:
+    apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+    kind: TinkerbellCluster
+    name: "${CLUSTER_NAME}"
+  controlPlaneRef:
+    apiVersion: controlplane.cluster.x-k8s.io/v1beta1
+    kind: KubeadmControlPlane
+    name: "${CLUSTER_NAME}-control-plane"
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: TinkerbellCluster
+metadata:
+  name: "${CLUSTER_NAME}"
+spec:
+  # Machines need Tinkerbell v1alpha2 Tasks to be provisioned. Set tasks here for every
+  # machine in the cluster, or on a TinkerbellMachineTemplate: an ordered list whose entries
+  # each define a Task inline (taskInline) or reference one (taskRef), with optional
+  # bootOptions. templateInline and templateRef still work but are deprecated.
+  # See docs/QUICK-START.md for an example and the resolution order.
+---
+apiVersion: cluster.x-k8s.io/v1beta1
+kind: MachinePool
+metadata:
+  name: ${CLUSTER_NAME}-pool-a
+  labels:
+    cluster.x-k8s.io/cluster-name: ${CLUSTER_NAME}
+spec:
+  replicas: ${WORKER_MACHINE_COUNT}
+  clusterName: ${CLUSTER_NAME}
+  template:
+    spec:
+      version: ${KUBERNETES_VERSION}
+      clusterName: ${CLUSTER_NAME}
+      bootstrap:
+        configRef:
+          name: ${CLUSTER_NAME}-pool-a
+          apiVersion: bootstrap.cluster.x-k8s.io/v1beta1
+          kind: KubeadmConfig
+      infrastructureRef:
+        name: ${CLUSTER_NAME}-pool-a
+        apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+        kind: TinkerbellMachinePool
+---
+# One TinkerbellMachine is created per replica, from this configuration. Changing it replaces
+# the replicas one at a time. See docs/MACHINEPOOLS.md.
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: TinkerbellMachinePool
+metadata:
+  name: ${CLUSTER_NAME}-pool-a
+spec: {}
+---
+kind: KubeadmConfig
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta1
+metadata:
+  name: "${CLUSTER_NAME}-pool-a"
+spec:
+  joinConfiguration:
+    nodeRegistration:
+      kubeletExtraArgs:
+        # The pool's bootstrap data is shared by its replicas; CAPT replaces this with each
+        # replica's provider ID when it writes the Hardware's user data.
+        provider-id: "PROVIDER_ID"

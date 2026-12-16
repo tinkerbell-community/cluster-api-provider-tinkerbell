@@ -29,6 +29,7 @@ import (
 	"github.com/peterbourgon/ff/v3"
 	"github.com/rs/zerolog"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	cgrecord "k8s.io/client-go/tools/record"
@@ -52,6 +53,7 @@ import (
 	captctrl "github.com/tinkerbell/cluster-api-provider-tinkerbell/controller"
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/cluster"
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/machine"
+	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/machinepool"
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/remediation"
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/pkg/build"
 	tinkcluster "github.com/tinkerbell/cluster-api-provider-tinkerbell/pkg/cluster"
@@ -60,25 +62,26 @@ import (
 )
 
 type config struct {
-	EnableLeaderElection          bool
-	MetricsBindAddress            string
-	LeaderElectionNamespace       string
-	WatchNamespace                string
-	HealthAddr                    string
-	WatchFilterValue              string
-	WebhookCertDir                string
-	TinkerbellClusterConcurrency  int
-	TinkerbellMachineConcurrency  int
-	MaxProvisioningAttempts       int
-	TinkerbellHardwareConcurrency int
-	TinkerbellTemplateConcurrency int
-	TinkerbellWorkflowConcurrency int
-	WebhookPort                   int
-	SyncPeriod                    time.Duration
-	LeaderElectionLeaseDuration   time.Duration
-	LeaderElectionRenewDeadline   time.Duration
-	LeaderElectionRetryPeriod     time.Duration
-	ExternalKubeconfig            string
+	EnableLeaderElection             bool
+	MetricsBindAddress               string
+	LeaderElectionNamespace          string
+	WatchNamespace                   string
+	HealthAddr                       string
+	WatchFilterValue                 string
+	WebhookCertDir                   string
+	TinkerbellClusterConcurrency     int
+	TinkerbellMachineConcurrency     int
+	TinkerbellMachinePoolConcurrency int
+	MaxProvisioningAttempts          int
+	TinkerbellHardwareConcurrency    int
+	TinkerbellTemplateConcurrency    int
+	TinkerbellWorkflowConcurrency    int
+	WebhookPort                      int
+	SyncPeriod                       time.Duration
+	LeaderElectionLeaseDuration      time.Duration
+	LeaderElectionRenewDeadline      time.Duration
+	LeaderElectionRetryPeriod        time.Duration
+	ExternalKubeconfig               string
 
 	// gates is what --feature-gates sets; the Cluster API feature gates when nil.
 	gates featuregate.MutableFeatureGate
@@ -235,6 +238,30 @@ func (c *config) setupReconcilers(ctx context.Context, log logr.Logger, rs *runt
 		return fmt.Errorf("unable to setup TinkerbellRemediation controller: %w", err)
 	}
 
+	return c.setupMachinePoolReconciler(ctx, log, rs, mgr)
+}
+
+// setupMachinePoolReconciler starts the TinkerbellMachinePool controller when the management
+// cluster serves Cluster API MachinePools. They are behind Cluster API's MachinePool feature gate,
+// and watching a kind that is not served would keep the manager from starting.
+func (c *config) setupMachinePoolReconciler(ctx context.Context, log logr.Logger, rs *runtime.Scheme, mgr ctrl.Manager) error {
+	if _, err := mgr.GetRESTMapper().RESTMapping(clusterv1.GroupVersion.WithKind("MachinePool").GroupKind(), clusterv1.GroupVersion.Version); err != nil {
+		if meta.IsNoMatchError(err) {
+			log.Info("Cluster API MachinePools are not served; TinkerbellMachinePools are not reconciled")
+
+			return nil
+		}
+
+		return fmt.Errorf("looking up Cluster API MachinePools: %w", err)
+	}
+
+	if err := (&machinepool.TinkerbellMachinePoolReconciler{
+		Client:           mgr.GetClient(),
+		WatchFilterValue: c.WatchFilterValue,
+	}).SetupWithManager(ctx, mgr, controller.Options{MaxConcurrentReconciles: c.TinkerbellMachinePoolConcurrency}, rs); err != nil {
+		return fmt.Errorf("unable to setup TinkerbellMachinePool controller:%w", err)
+	}
+
 	return nil
 }
 
@@ -322,6 +349,20 @@ func setupWebhooks(mgr ctrl.Manager) error {
 		WithConverter(captconversion.NewTinkerbellMachineTemplateConverter()).
 		Complete(); err != nil {
 		return fmt.Errorf("unable to setup TinkerbellMachineTemplate webhook:%w", err)
+	}
+
+	// TinkerbellMachinePool and TinkerbellMachinePoolTemplate are v1beta2-only, so they have no
+	// converter.
+	if err := ctrl.NewWebhookManagedBy(mgr, &infrastructurev1.TinkerbellMachinePool{}).
+		WithValidator(&tinkerbellwebhooks.TinkerbellMachinePool{}).
+		Complete(); err != nil {
+		return fmt.Errorf("unable to setup TinkerbellMachinePool webhook:%w", err)
+	}
+
+	if err := ctrl.NewWebhookManagedBy(mgr, &infrastructurev1.TinkerbellMachinePoolTemplate{}).
+		WithValidator(&tinkerbellwebhooks.TinkerbellMachinePoolTemplate{}).
+		Complete(); err != nil {
+		return fmt.Errorf("unable to setup TinkerbellMachinePoolTemplate webhook:%w", err)
 	}
 
 	return nil
@@ -412,6 +453,12 @@ func (c *config) initFlags(fs *flag.FlagSet) { //nolint:funlen
 		"max-provisioning-attempts",
 		machine.DefaultMaxProvisioningAttempts,
 		"How many Workflows are created to provision a machine before giving up; a failed or timed-out Workflow is recreated until then",
+	)
+
+	fs.IntVar(&c.TinkerbellMachinePoolConcurrency,
+		"tinkerbellmachinepool-concurrency",
+		10,
+		"Number of TinkerbellMachinePools to process simultaneously",
 	)
 
 	fs.IntVar(&c.TinkerbellHardwareConcurrency,

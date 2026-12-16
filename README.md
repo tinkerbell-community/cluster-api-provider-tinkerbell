@@ -33,6 +33,11 @@ A machine's template runs natively as `v1alpha2` Tasks when it converts, and oth
 
 Machines can take their address from a Cluster API IPAM pool. See [docs/IPAM.md](docs/IPAM.md).
 
+## Machine pools
+
+A Cluster API `MachinePool` can provision its replicas on Tinkerbell Hardware through a
+`TinkerbellMachinePool`. See [docs/MACHINEPOOLS.md](docs/MACHINEPOOLS.md).
+
 ## Operations
 
 - [Machine lifecycle](docs/MACHINE-LIFECYCLE.md): conditions, retried provisioning, Hardware quarantine and metrics.

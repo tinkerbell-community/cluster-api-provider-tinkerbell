@@ -34,6 +34,7 @@ import (
 	"sigs.k8s.io/cluster-api/controllers/clustercache"
 	"sigs.k8s.io/cluster-api/util"
 	"sigs.k8s.io/cluster-api/util/conditions"
+	"sigs.k8s.io/cluster-api/util/labels"
 	"sigs.k8s.io/cluster-api/util/patch"
 	"sigs.k8s.io/cluster-api/util/record"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -547,6 +548,41 @@ func (scope *machineReconcileScope) patch() error {
 	}
 
 	return nil
+}
+
+// poolMemberMachine returns machine as the rest of the reconciler reads it.
+//
+// Cluster API creates a MachinePool member's Machine with an empty bootstrap data secret name,
+// no bootstrap config reference and no version until its Node registers: the pool's machine
+// template carries them. For a member, a copy is returned with those filled in from the
+// MachinePool, so the bootstrap data, the version check and the Workflow variables read the pool's.
+// The copy is for reading only and must never be written back. Any other Machine is returned as
+// is. A non-empty reason says why the reconcile has to wait.
+func (scope *machineReconcileScope) poolMemberMachine(machine *clusterv1.Machine) (*clusterv1.Machine, string, error) {
+	if machine == nil || !labels.IsMachinePoolOwned(machine) {
+		return machine, "", nil
+	}
+
+	pool, err := util.GetMachinePoolByLabels(scope.ctx, scope.client, machine.Namespace, machine.Labels)
+	if err != nil {
+		return nil, "", fmt.Errorf("getting MachinePool of Machine %s: %w", machine.Name, err)
+	}
+
+	if pool == nil {
+		return nil, fmt.Sprintf("the MachinePool of Machine %s does not exist", machine.Name), nil
+	}
+
+	template := pool.Spec.Template.Spec
+
+	member := machine.DeepCopy()
+	member.Spec.Bootstrap.DataSecretName = template.Bootstrap.DataSecretName
+	member.Spec.Bootstrap.ConfigRef = template.Bootstrap.ConfigRef
+
+	if member.Spec.Version == "" {
+		member.Spec.Version = template.Version
+	}
+
+	return member, "", nil
 }
 
 // isMachineReady validates that given Machine object is ready for further processing.

@@ -80,23 +80,27 @@ func (w *TinkerbellMachine) ValidateDelete(_ context.Context, _ *infrastructurev
 }
 
 func validateMachineSpec(namespace string, spec *infrastructurev1.TinkerbellMachineSpec) field.ErrorList {
+	return validateMachineConfig(field.NewPath("spec"), namespace, &spec.TinkerbellMachineConfig)
+}
+
+// validateMachineConfig checks how a machine is provisioned, wherever the configuration is
+// given: on a TinkerbellMachine, or on a TinkerbellMachinePool for each of its replicas.
+func validateMachineConfig(path *field.Path, namespace string, config *infrastructurev1.TinkerbellMachineConfig) field.ErrorList {
 	var allErrs field.ErrorList
 
-	fieldBasePath := field.NewPath("spec")
-
-	if spec.HardwareAffinity != nil {
-		for i, term := range spec.HardwareAffinity.Preferred {
+	if config.HardwareAffinity != nil {
+		for i, term := range config.HardwareAffinity.Preferred {
 			if term.Weight < 1 || term.Weight > 100 {
 				allErrs = append(allErrs,
-					field.Invalid(fieldBasePath.Child("HardwareAffinity", "Preferred").Index(i),
+					field.Invalid(path.Child("HardwareAffinity", "Preferred").Index(i),
 						term.Weight, "must be in the range [1,100]"))
 			}
 		}
 	}
 
-	allErrs = append(allErrs, validateSource(fieldBasePath, spec.Tasks, spec.TemplateInline, spec.TemplateRef)...)
-	allErrs = append(allErrs, validateDeprovision(fieldBasePath.Child("deprovision"), spec.Deprovision)...)
-	allErrs = append(allErrs, validateReferences(fieldBasePath, namespace, &spec.TinkerbellMachineConfig)...)
+	allErrs = append(allErrs, validateSource(path, config.Tasks, config.TemplateInline, config.TemplateRef)...)
+	allErrs = append(allErrs, validateDeprovision(path.Child("deprovision"), config.Deprovision)...)
+	allErrs = append(allErrs, validateReferences(path, namespace, config)...)
 
 	return allErrs
 }
