@@ -35,6 +35,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
 	"k8s.io/utils/ptr"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	clusterctlv1 "sigs.k8s.io/cluster-api/cmd/clusterctl/api/v1alpha3"
@@ -45,7 +46,6 @@ import (
 	v1beta1conditions "sigs.k8s.io/cluster-api/util/conditions/deprecated/v1beta1"
 	"sigs.k8s.io/cluster-api/util/patch"
 	"sigs.k8s.io/cluster-api/util/predicates"
-	"sigs.k8s.io/cluster-api/util/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -87,6 +87,8 @@ type Reconciler struct {
 	// ClusterCache reaches workload clusters, to taint Nodes. Nil skips tainting.
 	ClusterCache     clustercache.ClusterCache
 	WatchFilterValue string
+	// Recorder records the events of a TinkerbellRemediation. Nil records nothing.
+	Recorder record.EventRecorder
 	// Now returns the current time; nil means time.Now.
 	Now func() time.Time
 }
@@ -225,7 +227,7 @@ func (r *Reconciler) powerCycle(ctx context.Context, rem *infrastructurev1.Tinke
 	rem.Status.Phase = infrastructurev1.RemediationPhaseWaiting
 	rem.Status.LastRemediated = &metav1.Time{Time: r.now()}
 	rem.Status.Message = "the machine was power cycled; waiting for the MachineHealthCheck to find it healthy"
-	record.Eventf(rem, "PowerCycled", "Machine %s was power cycled (attempt %d)", m.Name, rem.Status.RetryCount+1)
+	r.eventf(rem, corev1.EventTypeNormal, "PowerCycled", "Machine %s was power cycled (attempt %d)", m.Name, rem.Status.RetryCount+1)
 
 	return ctrl.Result{RequeueAfter: timeout(rem)}, nil
 }
@@ -301,7 +303,7 @@ func (r *Reconciler) escalate(ctx context.Context, rem *infrastructurev1.Tinkerb
 	rem.Status.Message = message
 
 	metrics.Remediations.WithLabelValues(metrics.ResultEscalated).Inc()
-	record.Warnf(rem, "Escalated", "Machine %s is handed to its owner for replacement: %s", m.Name, message)
+	r.eventf(rem, corev1.EventTypeWarning, "Escalated", "Machine %s is handed to its owner for replacement: %s", m.Name, message)
 
 	return nil
 }
@@ -325,7 +327,8 @@ func (r *Reconciler) askOwnerToRemediate(ctx context.Context, m *clusterv1.Machi
 
 	if err := helper.Patch(ctx, m,
 		patch.WithOwnedConditions{Conditions: []string{clusterv1.MachineOwnerRemediatedCondition}},
-		patch.WithOwnedV1Beta1Conditions{Conditions: []clusterv1.ConditionType{clusterv1.MachineOwnerRemediatedV1Beta1Condition}},
+		// Cluster API still mirrors this condition for v1beta1 clients, until v1beta1 is removed.
+		patch.WithOwnedV1Beta1Conditions{Conditions: []clusterv1.ConditionType{clusterv1.MachineOwnerRemediatedV1Beta1Condition}}, //nolint:staticcheck // SA1019: see above.
 	); err != nil {
 		return fmt.Errorf("asking the owner of Machine %s to remediate it: %w", m.Name, err)
 	}
@@ -542,6 +545,13 @@ func (r *Reconciler) clusterToRemediations(ctx context.Context, o client.Object)
 	}
 
 	return requests
+}
+
+// eventf records an event on rem.
+func (r *Reconciler) eventf(rem *infrastructurev1.TinkerbellRemediation, eventType, reason, format string, args ...any) {
+	if r.Recorder != nil {
+		r.Recorder.Eventf(rem, eventType, reason, format, args...)
+	}
 }
 
 func (r *Reconciler) now() time.Time {

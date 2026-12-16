@@ -16,7 +16,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"sigs.k8s.io/cluster-api/util/record"
 )
 
 const (
@@ -244,7 +243,7 @@ func (scope *machineReconcileScope) nativeWorkflow(hw *tinkv2.Hardware, wf *tink
 // compatibility mode, creating the Template from data unless data is empty (the Template exists).
 func (scope *machineReconcileScope) createCompatibilityWorkflow(wf *tinkv2.Workflow, data, reason string) error {
 	scope.log.Info("creating Workflow in v1alpha1 compatibility mode", "workflow", wf.Name, "reason", reason)
-	record.Eventf(scope.tinkerbellMachine, compatibilityModeReason,
+	scope.eventf(compatibilityModeReason,
 		"Workflow %s/%s runs Template %s in v1alpha1 compatibility mode: %s", wf.Namespace, wf.Name, wf.Name, reason)
 
 	if data != "" {

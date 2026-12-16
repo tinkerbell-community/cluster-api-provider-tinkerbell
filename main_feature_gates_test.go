@@ -21,7 +21,7 @@ import (
 	"io"
 	"testing"
 
-	capifeature "sigs.k8s.io/cluster-api/feature"
+	capifeature "sigs.k8s.io/cluster-api/pkg/features"
 )
 
 // testFlagSet registers CAPT's flags with a copy of the Cluster API feature

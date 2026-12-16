@@ -39,8 +39,7 @@ import (
 	ipamv1 "sigs.k8s.io/cluster-api/api/ipam/v1beta2"
 	"sigs.k8s.io/cluster-api/controllers/clustercache"
 	"sigs.k8s.io/cluster-api/controllers/remote"
-	capifeature "sigs.k8s.io/cluster-api/feature"
-	"sigs.k8s.io/cluster-api/util/record"
+	capifeatures "sigs.k8s.io/cluster-api/pkg/features"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -150,12 +149,6 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Initialize event recorder.
-	// GetEventRecorderFor is deprecated in favor of GetEventRecorder, but
-	// record.InitFromRecorder requires the old record.EventRecorder type, as
-	// Cluster API's own controllers still do.
-	record.InitFromRecorder(mgr.GetEventRecorderFor("tinkerbell-controller")) //nolint:staticcheck // SA1019: Cluster API's record package needs the old recorder.
-
 	// Setup the context that's going to be used in controllers and for the manager.
 	ctx := ctrl.SetupSignalHandler()
 
@@ -207,6 +200,11 @@ func (c *config) setupReconcilers(ctx context.Context, log logr.Logger, rs *runt
 		return err
 	}
 
+	// GetEventRecorderFor is deprecated in favor of GetEventRecorder, which records
+	// events.k8s.io/v1 Events. Cluster API's own controllers still use the old recorder, and so
+	// does CAPT until they move.
+	recorder := mgr.GetEventRecorderFor("tinkerbell-controller") //nolint:staticcheck // SA1019: see above.
+
 	if err := (&cluster.TinkerbellClusterReconciler{
 		Client:           mgr.GetClient(),
 		WatchFilterValue: c.WatchFilterValue,
@@ -225,6 +223,7 @@ func (c *config) setupReconcilers(ctx context.Context, log logr.Logger, rs *runt
 
 		MaxProvisioningAttempts: c.MaxProvisioningAttempts,
 		ClusterCache:            clusterCache,
+		Recorder:                recorder,
 	}).SetupWithManager(ctx, mgr, controller.Options{MaxConcurrentReconciles: c.TinkerbellMachineConcurrency}, rs); err != nil {
 		return fmt.Errorf("unable to setup TinkerbellMachine controller:%w", err)
 	}
@@ -234,6 +233,7 @@ func (c *config) setupReconcilers(ctx context.Context, log logr.Logger, rs *runt
 		TinkerbellClient: result.Client,
 		ClusterCache:     clusterCache,
 		WatchFilterValue: c.WatchFilterValue,
+		Recorder:         recorder,
 	}).SetupWithManager(ctx, mgr, controller.Options{MaxConcurrentReconciles: c.TinkerbellMachineConcurrency}, rs); err != nil {
 		return fmt.Errorf("unable to setup TinkerbellRemediation controller: %w", err)
 	}
@@ -511,7 +511,7 @@ func (c *config) initFlags(fs *flag.FlagSet) { //nolint:funlen
 
 	gates := c.gates
 	if gates == nil {
-		gates = capifeature.MutableGates
+		gates = capifeatures.MutableGates
 	}
 
 	fs.Var(featureGatesFlag{gates: gates},
@@ -519,7 +519,7 @@ func (c *config) initFlags(fs *flag.FlagSet) { //nolint:funlen
 		"A set of key=value pairs that describe feature gates for various features. "+
 			"CAPT consumes no gates itself; the flag is accepted so management tooling such as the "+
 			"Cluster API operator can set the standard Cluster API gates uniformly across providers. "+
-			"Options are:\n"+strings.Join(capifeature.MutableGates.KnownFeatures(), "\n"))
+			"Options are:\n"+strings.Join(capifeatures.MutableGates.KnownFeatures(), "\n"))
 }
 
 // featureGatesFlag adapts mutable feature gates to the standard library's

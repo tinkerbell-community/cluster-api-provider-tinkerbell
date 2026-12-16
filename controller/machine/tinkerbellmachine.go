@@ -43,6 +43,7 @@ import (
 
 	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	rufiov2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell/bmc"
+	"k8s.io/client-go/tools/record"
 	ipamv1 "sigs.k8s.io/cluster-api/api/ipam/v1beta2"
 
 	infrastructurev1 "github.com/tinkerbell/cluster-api-provider-tinkerbell/api/v1beta2"
@@ -86,6 +87,9 @@ type TinkerbellMachineReconciler struct {
 	// ClusterCache gives access to workload clusters, for copying Hardware labels to Nodes. Nil
 	// disables that.
 	ClusterCache clustercache.ClusterCache
+
+	// Recorder records the events of a TinkerbellMachine. Nil records nothing.
+	Recorder record.EventRecorder
 }
 
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=tinkerbellmachines,verbs=get;list;watch;create;update;patch;delete
@@ -129,6 +133,7 @@ func (r *TinkerbellMachineReconciler) Reconcile(ctx context.Context, req ctrl.Re
 
 		maxProvisioningAttempts: r.MaxProvisioningAttempts,
 		clusterCache:            r.ClusterCache,
+		recorder:                r.Recorder,
 	}
 
 	if err := r.Get(ctx, req.NamespacedName, scope.tinkerbellMachine); err != nil {

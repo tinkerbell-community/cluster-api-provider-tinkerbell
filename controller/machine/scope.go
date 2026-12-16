@@ -36,7 +36,6 @@ import (
 	"sigs.k8s.io/cluster-api/util/conditions"
 	"sigs.k8s.io/cluster-api/util/labels"
 	"sigs.k8s.io/cluster-api/util/patch"
-	"sigs.k8s.io/cluster-api/util/record"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/go-logr/logr"
@@ -113,8 +112,7 @@ type machineReconcileScope struct {
 	// deletion waits on a deprovision Workflow, or a workload cluster cannot be reached.
 	requeueAfter time.Duration
 
-	// recorder, when set, receives the events recorded on the TinkerbellMachine; otherwise they
-	// go to Cluster API's global recorder, which the manager initializes.
+	// recorder receives the events recorded on the TinkerbellMachine. Nil records nothing.
 	recorder clientrecord.EventRecorder
 }
 
@@ -184,22 +182,14 @@ func (scope *machineReconcileScope) setResourceOwnership(obj client.Object) erro
 func (scope *machineReconcileScope) warnf(reason, format string, args ...any) {
 	if scope.recorder != nil {
 		scope.recorder.Eventf(scope.tinkerbellMachine, corev1.EventTypeWarning, reason, format, args...)
-
-		return
 	}
-
-	record.Warnf(scope.tinkerbellMachine, reason, format, args...)
 }
 
 // eventf records a Normal event on the TinkerbellMachine.
 func (scope *machineReconcileScope) eventf(reason, format string, args ...any) {
 	if scope.recorder != nil {
 		scope.recorder.Eventf(scope.tinkerbellMachine, corev1.EventTypeNormal, reason, format, args...)
-
-		return
 	}
-
-	record.Eventf(scope.tinkerbellMachine, reason, format, args...)
 }
 
 type errRequeueRequested struct{}
