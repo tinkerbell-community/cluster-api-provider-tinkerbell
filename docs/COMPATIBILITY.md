@@ -149,6 +149,7 @@ it needs an allow rule and read access to their kinds (see
 
 | CAPT Version | CAPI Contract | CAPI Version | API Group Versions | Kubernetes | Go  |
 |---|---|---|---|---|---|
+| v0.14.x | v1beta2 | >= v1.12.x, built against v1.15.x | `v1beta2` (storage) + `v1beta1` (served, deprecated) | v1.35+ | 1.26+ |
 | v0.7.x | v1beta2 | >= v1.12.x | `v1beta2` (storage) + `v1beta1` (served) | v1.35+ | 1.25+ |
 | v0.5.x - v0.6.x | v1beta1 | v1.6.x - v1.10.x | `infrastructure.cluster.x-k8s.io/v1beta1` | v1.29 - v1.34 | 1.22 - 1.24 |
 | v0.3.x - v0.4.x | v1beta1 | v1.3.x - v1.5.x | `infrastructure.cluster.x-k8s.io/v1beta1` | v1.22 - v1.28 | 1.19 - 1.21 |
@@ -190,17 +191,85 @@ These are independent concepts:
 - **Contract version** (`v1beta2`): Defines the behavior and status fields CAPI expects from an infrastructure provider (e.g. `Initialization.Provisioned` status, typed webhook interfaces).
 - **API group version** (`v1beta2`): The Kubernetes API version used in CRD definitions and manifests. This is the version used in `apiVersion:` fields of YAML resources.
 
-The CRD labels map contract versions to API versions. For CAPT v0.7.x:
+The CRD labels map contract versions to API versions:
 
 ```yaml
 # config/crd/kustomization.yaml
 labels:
   - pairs:
-      cluster.x-k8s.io/v1beta1: v1beta1
       cluster.x-k8s.io/v1beta2: v1beta2  # v1beta2 contract → v1beta2 API version
 ```
 
 The label **key** is the contract version, the label **value** is the CRD API version that CAPI should use when accessing this provider's resources.
+A label may only name versions the CRD serves, so `cluster.x-k8s.io/v1beta1: v1beta1` is on
+TinkerbellCluster, TinkerbellMachine and TinkerbellMachineTemplate alone: the other kinds have never
+had a `v1beta1` version. Up to v0.13 every CRD carried it. `make verify` checks the labels of the
+rendered CRDs.
+
+## What Changed in v0.14.x (Cluster API v1.15)
+
+CAPT v0.14 is built against Cluster API v1.15 and adopts what Cluster API asks of providers since
+v1.12.
+
+### Stored objects are migrated by CAPT
+
+`clusterctl upgrade` stopped rewriting a provider's stored objects in Cluster API v1.13 and left it to
+the provider. CAPT now runs Cluster API's CRD migrator for its own CRDs:
+
+- After a CRD's storage version changes, every object of the CRD is rewritten so that etcd holds it in
+  the new version, and the CRD's `status.storedVersions` is reduced to that version. This is what lets
+  a later release remove `v1beta1`: TinkerbellClusters, TinkerbellMachines and
+  TinkerbellMachineTemplates created before v0.7 are still stored as `v1beta1` until then.
+- Managed fields entries of versions that are no longer served are removed, which would otherwise make
+  server-side apply fail.
+- Each CRD is looked at once per change of the CRD; the migrator records the generation it has seen in
+  the CRD annotation `crd-migration.cluster.x-k8s.io/observed-generation`.
+
+The manager needs to read all CustomResourceDefinitions and to patch its own eight, which its
+ClusterRole now allows. `--skip-crd-migration-phases` turns either phase off
+(`StorageVersionMigration`, `CleanupManagedFields`).
+
+### Permissions
+
+- With the `OwnerReferencesPermissionEnforcement` admission plugin, setting an owner reference that
+  blocks the owner's deletion needs `update` on the owner's `finalizers` subresource. The manager now
+  has it for `tinkerbellmachines/finalizers` and `clusters/finalizers`, and `delete` on bmc Jobs, whose
+  owner references it changes when a cluster is moved.
+- v0.13.0 could not patch bmc Jobs at all, which kept a paused machine that owns one from being moved
+  (see [Moving clusters](CLUSTERCTL-MOVE.md)). That is fixed.
+
+### New in the API
+
+| Field | What it is for |
+|---|---|
+| `spec.interruptible` (machines, machine templates, pools), `TinkerbellMachine` `status.interruptible` | Hardware that can be taken back. See [Interruptible machines](INTERRUPTIBLE.md) |
+| `TinkerbellMachineTemplate` `status.capacity`, `status.nodeInfo` | Autoscaling a node group from zero. See [Cluster autoscaler](AUTOSCALING.md) |
+
+`status.failureDomain` of a TinkerbellMachine is unchanged, but Cluster API v1.13 and later copy it to
+the Machine's `status.failureDomain`.
+
+### Manager
+
+`--kube-api-qps` and `--kube-api-burst` limit the manager's calls to the management cluster. They
+default to 100 and 200, as in Cluster API's own managers; earlier releases ran with
+controller-runtime's 20 and 30.
+
+### Templates
+
+`templates/cluster-template*.yaml` create the Cluster API objects as `v1beta2`. Cluster API plans to
+stop serving its `v1beta1` API in v1.16; manifests of your own that still use
+`cluster.x-k8s.io/v1beta1`, `bootstrap.cluster.x-k8s.io/v1beta1` or
+`controlplane.cluster.x-k8s.io/v1beta1` need the same change: references name an `apiGroup` instead of
+an `apiVersion`, a KubeadmControlPlane's `infrastructureRef` moves under `machineTemplate.spec`, and
+`kubeletExtraArgs` becomes a list of `name` and `value`.
+
+### Dependencies
+
+| Dependency | v0.13.x | v0.14.x |
+|---|---|---|
+| `sigs.k8s.io/cluster-api` | v1.12.5 | v1.15.0 |
+| `sigs.k8s.io/controller-runtime` | v0.23.x | v0.25.3 |
+| `k8s.io/api` | v0.35.x | v0.37.x |
 
 ## What Changed in v0.7.x (v1beta2 Contract)
 

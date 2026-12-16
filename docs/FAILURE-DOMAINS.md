@@ -36,8 +36,9 @@ metadata:
 - MachineDeployments are not spread automatically. Set `spec.template.spec.failureDomain`, typically one
   MachineDeployment per domain.
 - Every TinkerbellMachine reports the domain of its Hardware in `status.failureDomain`, whether or not it
-  asked for one. Cluster API v1.12 does not copy that to the Machine: a Machine's `spec.failureDomain` is
-  the domain it was placed in, and is empty for one that was placed in none.
+  asked for one. Cluster API v1.13 and later copy that to the Machine's `status.failureDomain`; v1.12
+  does not. A Machine's `spec.failureDomain` is the domain it was placed in, and is empty for one that
+  was placed in none.
 
 ## Copying Hardware labels to Nodes
 
