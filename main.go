@@ -33,6 +33,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	cgrecord "k8s.io/client-go/tools/record"
 	"k8s.io/component-base/featuregate"
 	"k8s.io/klog/v2"
@@ -85,6 +86,8 @@ type config struct {
 	LeaderElectionRetryPeriod        time.Duration
 	ExternalKubeconfig               string
 	SkipCRDMigrationPhases           string
+	KubeAPIQPS                       float64
+	KubeAPIBurst                     int
 
 	// gates is what --feature-gates sets; the Cluster API feature gates when nil.
 	gates featuregate.MutableFeatureGate
@@ -147,7 +150,7 @@ func main() {
 
 	opts.Cache = cfg.cacheOptions()
 
-	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), opts)
+	mgr, err := ctrl.NewManager(cfg.withClientLimits(ctrl.GetConfigOrDie()), opts)
 	if err != nil {
 		log.Error(err, "unable to start manager")
 		os.Exit(1)
@@ -177,6 +180,16 @@ func main() {
 		log.Error(err, "problem running manager")
 		os.Exit(1)
 	}
+}
+
+// withClientLimits sets how fast the manager may call the management cluster's API server. The
+// defaults of client-go and controller-runtime are far below what one controller per kind with
+// ten workers each needs once a cluster has more than a few machines.
+func (c *config) withClientLimits(restConfig *rest.Config) *rest.Config {
+	restConfig.QPS = float32(c.KubeAPIQPS)
+	restConfig.Burst = c.KubeAPIBurst
+
+	return restConfig
 }
 
 // cacheOptions are the manager's cache options: --sync-period bounds how long a resource waits
@@ -533,6 +546,18 @@ func (c *config) initFlags(fs *flag.FlagSet) { //nolint:funlen
 		"external-kubeconfig",
 		"/var/run/secrets/external-tinkerbell/kubeconfig",
 		"Path to a kubeconfig file for an external Tinkerbell cluster.",
+	)
+
+	fs.Float64Var(&c.KubeAPIQPS,
+		"kube-api-qps",
+		100, //nolint:mnd // the default Cluster API uses for its own managers
+		"Maximum queries per second from the controller client to the Kubernetes API server.",
+	)
+
+	fs.IntVar(&c.KubeAPIBurst,
+		"kube-api-burst",
+		200, //nolint:mnd // the default Cluster API uses for its own managers
+		"Maximum number of queries that should be allowed in one burst from the controller client to the Kubernetes API server.",
 	)
 
 	fs.StringVar(&c.SkipCRDMigrationPhases,
