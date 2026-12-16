@@ -33,9 +33,19 @@ rules:
   resources:
   - clusters
   - clusters/status
-  - machines
+  - machinepools
+  - machinepools/status
   - machines/status
   verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - cluster.x-k8s.io
+  resources:
+  - machines
+  verbs:
+  - delete
   - get
   - list
   - watch
@@ -56,11 +66,22 @@ rules:
   - infrastructure.cluster.x-k8s.io
   resources:
   - tinkerbellclusters/status
+  - tinkerbellmachinepools/status
   - tinkerbellmachines/status
   verbs:
   - get
   - patch
   - update
+- apiGroups:
+  - infrastructure.cluster.x-k8s.io
+  resources:
+  - tinkerbellmachinepools
+  verbs:
+  - get
+  - list
+  - patch
+  - update
+  - watch
 - apiGroups:
   - ipam.cluster.x-k8s.io
   resources:
