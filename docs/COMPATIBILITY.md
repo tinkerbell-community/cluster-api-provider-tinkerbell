@@ -159,7 +159,7 @@ storage (hub) API version. The previous `v1beta1` version remains served for
 backward compatibility. CRD conversion webhooks handle automatic bi-directional
 conversion between versions.
 
-- **v1beta2** — The hub (storage) version. New fields like `tasks`, `references`, `vars`,
+- **v1beta2** — The hub (storage) version. New fields like `tasks`, `references`, `vars`, `reuseInstalledImage`,
   `templateInline`, `templateRef`, and `TinkerbellMachineConfig` live here. All resources are
   stored as v1beta2 in etcd.
 - **v1beta1** — The spoke (served) version. Existing v1beta1 manifests and

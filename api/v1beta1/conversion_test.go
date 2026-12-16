@@ -347,6 +347,7 @@ func TestReferencesAndVarsSurviveRoundTrip(t *testing.T) {
 		want := &infrav2.TinkerbellMachine{}
 		want.Spec.References = sampleReferences()
 		want.Spec.Vars = sampleVars()
+		want.Spec.ReuseInstalledImage = true
 
 		spoke := &TinkerbellMachine{}
 		if err := ConvertMachineFromHub(spoke, want); err != nil {
@@ -369,6 +370,7 @@ func TestReferencesAndVarsSurviveRoundTrip(t *testing.T) {
 		want := &infrav2.TinkerbellMachineTemplate{}
 		want.Spec.Template.Spec.References = sampleReferences()
 		want.Spec.Template.Spec.Vars = sampleVars()
+		want.Spec.Template.Spec.ReuseInstalledImage = true
 
 		spoke := &TinkerbellMachineTemplate{}
 		if err := ConvertMachineTemplateFromHub(spoke, want); err != nil {

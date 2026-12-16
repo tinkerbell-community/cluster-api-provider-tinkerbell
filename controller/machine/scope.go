@@ -283,6 +283,12 @@ func (scope *machineReconcileScope) reconcile(hw *tinkv2.Hardware) error { //nol
 		return nil
 	}
 
+	// Hardware a previous machine left installed with this machine's image is powered on
+	// instead of provisioned.
+	if reused, err := scope.reconcileReuse(hw); err != nil || reused {
+		return err
+	}
+
 	wf, err := scope.ensureWorkflow(hw)
 	if err != nil {
 		if errors.Is(err, &errRequeueRequested{}) {

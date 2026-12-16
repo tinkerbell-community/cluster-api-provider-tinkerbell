@@ -88,7 +88,8 @@ one domain, select on the Hardware's `infrastructure.cluster.x-k8s.io/failure-do
 
 A replica is replaced when either of these no longer matches the pool:
 
-- its configuration: every `TinkerbellMachine` field the pool sets, except `deprovision`;
+- its configuration: every `TinkerbellMachine` field the pool sets, except `deprovision` and
+  `reuseInstalledImage`;
 - its installer image, when the bootstrap provider records one. The Talos bootstrap provider
   (CABPT) records the image it pins on the bootstrap data Secret as the
   `bootstrap.cluster.x-k8s.io/installer-image` annotation. A new Talos version, or a new
@@ -99,9 +100,14 @@ one outdated replica, creates its replacement straight away, and waits until the
 provisioned and nothing else is deleting before it moves on. Replacing a replica needs free
 Hardware for the replacement, as provisioning any new Machine does.
 
-`deprovision` is the exception because its Tasks run only when a replica is deleted. The pool
-copies a change to its replicas in place, so the next deletion of each uses the new Tasks. See
+`deprovision` and `reuseInstalledImage` are the exceptions: a provisioned machine reads the
+first only when it is deleted and the second not at all. The pool copies a change to its replicas
+in place, so the next deletion of each runs the new Tasks. See
 [DEPROVISIONING.md](DEPROVISIONING.md).
+
+`reuseInstalledImage` has no effect on a pool's replicas today: it relies on annotations the
+bootstrap provider sets on each Machine, and CABPT's `resetOnDelete` leaves MachinePools alone.
+Every replica is installed in full.
 
 Nothing else rolls the replicas. In particular CAPT does not re-image a replica for a new
 Kubernetes version; a bootstrap provider that updates nodes in place (CABPT does) applies that.

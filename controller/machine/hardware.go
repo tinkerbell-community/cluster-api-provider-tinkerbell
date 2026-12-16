@@ -568,6 +568,9 @@ func (scope *machineReconcileScope) releaseHardware(hw *tinkv2.Hardware) error {
 	delete(hw.Labels, HardwareOwnerNamespaceLabel)
 	delete(hw.Annotations, HardwareProvisionedAnnotation)
 
+	// What the next machine may find on the disk, if the bootstrap provider reset it.
+	scope.recordReusableDisk(hw)
+
 	// CAPT is the sole writer of the user data; clearing it in the same patch that
 	// releases the Hardware keeps the machine configuration (cluster PKI,
 	// bootstrap token) from being served by Tootles to whatever boots this

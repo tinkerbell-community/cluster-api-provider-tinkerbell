@@ -216,7 +216,7 @@ func (r *TinkerbellMachinePoolReconciler) reconcileNormal(
 		return err
 	}
 
-	if err := r.syncDeprovision(ctx, log, pool, members); err != nil {
+	if err := r.syncInPlace(ctx, log, pool, members); err != nil {
 		return err
 	}
 
@@ -339,36 +339,44 @@ func (r *TinkerbellMachinePoolReconciler) newMember(
 }
 
 // configMatches reports whether tm has the pool's configuration, leaving out what the pool
-// updates on a replica in place (see syncDeprovision).
+// updates on a replica in place (see syncInPlace).
 func configMatches(tm *infrastructurev1.TinkerbellMachine, pool *infrastructurev1.TinkerbellMachinePool) bool {
 	have, want := tm.Spec.TinkerbellMachineConfig.DeepCopy(), pool.Spec.TinkerbellMachineConfig.DeepCopy()
 	have.Deprovision, want.Deprovision = nil, nil
+	have.ReuseInstalledImage, want.ReuseInstalledImage = false, false
 
 	return apiequality.Semantic.DeepEqual(have, want)
 }
 
-// syncDeprovision copies the pool's deprovision Tasks to its replicas. They run only when a
-// replica is deleted, so a change needs no replacement, and a replica replaced for it would
-// still be deprovisioned the old way. A replica already being deleted keeps what it has.
-func (r *TinkerbellMachinePoolReconciler) syncDeprovision(
+// syncInPlace copies to the pool's replicas what a provisioned machine no longer reads, or reads
+// only when it is deleted: the deprovision Tasks and reuseInstalledImage. A change to them needs
+// no replacement, and a replica replaced for new deprovision Tasks would still be deprovisioned
+// the old way. A replica already being deleted keeps what it has.
+func (r *TinkerbellMachinePoolReconciler) syncInPlace(
 	ctx context.Context,
 	log logr.Logger,
 	pool *infrastructurev1.TinkerbellMachinePool,
 	members []member,
 ) error {
 	for _, m := range members {
-		if m.deleting || apiequality.Semantic.DeepEqual(m.tm.Spec.Deprovision, pool.Spec.Deprovision) {
+		if m.deleting {
+			continue
+		}
+
+		if apiequality.Semantic.DeepEqual(m.tm.Spec.Deprovision, pool.Spec.Deprovision) &&
+			m.tm.Spec.ReuseInstalledImage == pool.Spec.ReuseInstalledImage {
 			continue
 		}
 
 		before := m.tm.DeepCopy()
 		m.tm.Spec.Deprovision = pool.Spec.Deprovision.DeepCopy()
+		m.tm.Spec.ReuseInstalledImage = pool.Spec.ReuseInstalledImage
 
 		if err := r.Patch(ctx, m.tm, client.MergeFrom(before)); err != nil {
-			return fmt.Errorf("updating the deprovision Tasks of TinkerbellMachine %s: %w", m.tm.Name, err)
+			return fmt.Errorf("updating TinkerbellMachine %s in place: %w", m.tm.Name, err)
 		}
 
-		log.Info("Updated the deprovision Tasks of a replica", "tinkerbellMachine", m.tm.Name)
+		log.Info("Updated a replica in place", "tinkerbellMachine", m.tm.Name)
 	}
 
 	return nil

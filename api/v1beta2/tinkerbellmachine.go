@@ -75,6 +75,21 @@ type TinkerbellMachineConfig struct {
 	// +kubebuilder:validation:MaxProperties=32
 	Vars map[string]string `json:"vars,omitempty"`
 
+	// ReuseInstalledImage lets CAPT power on Hardware that a previous machine left installed,
+	// instead of provisioning it, when the disk has what this machine would install. That
+	// takes the word of the bootstrap provider on both ends: the deleted Machine carried
+	// infrastructure.cluster.x-k8s.io/reusable-image once its disk was wiped of configuration
+	// and data, and this Machine carries infrastructure.cluster.x-k8s.io/installed-image
+	// with the same value (CABPT sets both for a TalosConfig with resetOnDelete). The
+	// Hardware must have a BMC, and the machine the address the previous one had. In every
+	// other case the machine is provisioned as usual.
+	//
+	// No Workflow runs for a reused disk, so nothing the Tasks or the template do beyond
+	// installing the image is repeated.
+	//
+	// +optional
+	ReuseInstalledImage bool `json:"reuseInstalledImage,omitempty"`
+
 	// TemplateInline is an inline Tinkerbell Template definition for this machine.
 	// Takes precedence over hardware annotations and cluster-level templates.
 	// Mutually exclusive with Tasks and TemplateRef.
