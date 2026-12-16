@@ -237,6 +237,7 @@ func (r *TinkerbellMachinePoolReconciler) reconcileNormal(
 	pool.Status.Initialization = &infrastructurev1.TinkerbellMachinePoolInitializationStatus{
 		Provisioned: ptr.To(true),
 	}
+	pool.Status.Ready = true
 
 	return nil
 }

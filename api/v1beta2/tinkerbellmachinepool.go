@@ -85,6 +85,13 @@ type TinkerbellMachinePoolStatus struct {
 	// +optional
 	Initialization *TinkerbellMachinePoolInitializationStatus `json:"initialization,omitempty"`
 
+	// Ready mirrors initialization.provisioned for Cluster API before v1.15, whose MachinePool
+	// controller reads only this field. Cluster API v1.15 reads initialization.provisioned, and
+	// falls back to this field only when that is not set. It goes once the releases that need it
+	// are no longer supported.
+	// +optional
+	Ready bool `json:"ready,omitempty"`
+
 	// Replicas is the number of TinkerbellMachines the pool has, including ones being deleted.
 	// +optional
 	Replicas int32 `json:"replicas"`

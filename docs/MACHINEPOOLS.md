@@ -100,4 +100,5 @@ no replica remains.
 | `status.readyReplicas`           | Replicas not being deleted whose Hardware is provisioned.      |
 | `status.upToDateReplicas`        | Replicas not being deleted that match the pool.                |
 | `status.initialization.provisioned` | True once the pool has bootstrap data to provision with.    |
+| `status.ready`                   | The same, for Cluster API before v1.15, which reads only this. |
 | `status.infrastructureMachineKind` | `TinkerbellMachine`: tells Cluster API to create Machines.   |

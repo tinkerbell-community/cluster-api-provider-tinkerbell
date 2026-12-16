@@ -337,6 +337,7 @@ func TestScaleUpCreatesAMemberPerReplica(t *testing.T) {
 	pool := f.pool()
 	f.g.Expect(pool.Status.InfrastructureMachineKind).To(Equal("TinkerbellMachine"))
 	f.g.Expect(pool.Status.Initialization).NotTo(BeNil())
+	f.g.Expect(pool.Status.Ready).To(BeTrue(), "Cluster API before v1.15 reads only status.ready")
 	f.g.Expect(pool.Status.Initialization.Provisioned).To(HaveValue(BeTrue()),
 		"a pool short of Hardware still counts as provisioned")
 

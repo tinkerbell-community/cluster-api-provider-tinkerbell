@@ -1426,6 +1426,13 @@ spec:
                       NOTE: this field is part of the Cluster API contract.
                     type: boolean
                 type: object
+              ready:
+                description: |-
+                  Ready mirrors initialization.provisioned for Cluster API before v1.15, whose MachinePool
+                  controller reads only this field. Cluster API v1.15 reads initialization.provisioned, and
+                  falls back to this field only when that is not set. It goes once the releases that need it
+                  are no longer supported.
+                type: boolean
               readyReplicas:
                 description: |-
                   ReadyReplicas is the number of the pool's TinkerbellMachines that are provisioned and not
