@@ -159,20 +159,30 @@ func (r *TinkerbellMachineReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		return ctrl.Result{}, nil
 	}
 
-	// Validate the Machine is ready for full reconciliation.
-	reason, err := isMachineReady(machine)
+	// Deleting needs neither bootstrap data nor a version, which a MachinePool member whose Node
+	// never registered does not have, so it does not wait for them.
+	if machine != nil && scope.MachineScheduledForDeletion() {
+		return ctrl.Result{}, scope.DeleteMachineWithDependencies()
+	}
+
+	// A MachinePool member's Machine names its bootstrap data and version on the pool.
+	machine, reason, err := scope.poolMemberMachine(machine)
 	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("validating Machine object: %w", err)
+		return ctrl.Result{}, fmt.Errorf("resolving MachinePool: %w", err)
+	}
+
+	if reason == "" {
+		// Validate the Machine is ready for full reconciliation.
+		reason, err = isMachineReady(machine)
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("validating Machine object: %w", err)
+		}
 	}
 
 	if reason != "" {
 		log.Info("machine is not ready yet", "reason", reason)
 
 		return ctrl.Result{}, nil
-	}
-
-	if scope.MachineScheduledForDeletion() {
-		return ctrl.Result{}, scope.DeleteMachineWithDependencies()
 	}
 
 	// We need a bootstrap cloud config secret to bootstrap the node so we can't proceed without it.
