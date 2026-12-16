@@ -33,6 +33,11 @@ A machine's template runs natively as `v1alpha2` Tasks when it converts, and oth
 
 Machines can take their address from a Cluster API IPAM pool. See [docs/IPAM.md](docs/IPAM.md).
 
+## Machine pools
+
+A Cluster API `MachinePool` can provision its replicas on Tinkerbell Hardware through a
+`TinkerbellMachinePool`. See [docs/MACHINEPOOLS.md](docs/MACHINEPOOLS.md).
+
 ## Kubernetes versions with published Images
 
 Pre-built images are pushed to the [GitHub Container Registry](https://github.com/orgs/tinkerbell/packages?repo_name=cluster-api-provider-tinkerbell). We currently publish images for [Ubuntu 18.04](https://github.com/tinkerbell/cluster-api-provider-tinkerbell/pkgs/container/cluster-api-provider-tinkerbell%2Fubuntu-1804) and [Ubuntu 20.04](https://github.com/tinkerbell/cluster-api-provider-tinkerbell/pkgs/container/cluster-api-provider-tinkerbell%2Fubuntu-2004).
