@@ -41,6 +41,10 @@ var (
 			&TinkerbellMachineList{},
 			&TinkerbellMachineTemplate{},
 			&TinkerbellMachineTemplateList{},
+			&TinkerbellMachinePool{},
+			&TinkerbellMachinePoolList{},
+			&TinkerbellMachinePoolTemplate{},
+			&TinkerbellMachinePoolTemplateList{},
 		)
 		metav1.AddToGroupVersion(s, GroupVersion)
 		return nil

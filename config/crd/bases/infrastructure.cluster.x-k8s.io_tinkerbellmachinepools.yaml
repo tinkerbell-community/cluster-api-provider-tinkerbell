@@ -1,0 +1,1451 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+  name: tinkerbellmachinepools.infrastructure.cluster.x-k8s.io
+spec:
+  group: infrastructure.cluster.x-k8s.io
+  names:
+    categories:
+    - cluster-api
+    kind: TinkerbellMachinePool
+    listKind: TinkerbellMachinePoolList
+    plural: tinkerbellmachinepools
+    singular: tinkerbellmachinepool
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - description: Cluster to which this TinkerbellMachinePool belongs
+      jsonPath: .metadata.labels.cluster\.x-k8s\.io/cluster-name
+      name: Cluster
+      type: string
+    - description: TinkerbellMachines in the pool
+      jsonPath: .status.replicas
+      name: Replicas
+      type: integer
+    - description: Provisioned TinkerbellMachines
+      jsonPath: .status.readyReplicas
+      name: Ready
+      type: integer
+    - description: TinkerbellMachines created from the current configuration
+      jsonPath: .status.upToDateReplicas
+      name: UpToDate
+      type: integer
+    - description: MachinePool which owns this TinkerbellMachinePool
+      jsonPath: .metadata.ownerReferences[?(@.kind=="MachinePool")].name
+      name: MachinePool
+      type: string
+    name: v1beta2
+    schema:
+      openAPIV3Schema:
+        description: |-
+          TinkerbellMachinePool is the Schema for the tinkerbellmachinepools API. It backs a Cluster API
+          MachinePool with one TinkerbellMachine per replica.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: TinkerbellMachinePoolSpec defines the desired state of TinkerbellMachinePool.
+            properties:
+              addressFromPool:
+                description: |-
+                  AddressFromPool names a Cluster API IPAM pool an address is claimed from for the
+                  machine's primary network interface (spec.interfaces[0] on the selected Hardware).
+                  The allocated address, netmask and gateway are written to that interface's DHCP
+                  reservation, so Tinkerbell hands the machine that address, and it is reported as the
+                  machine's address. Immutable once Hardware is selected.
+                properties:
+                  apiGroup:
+                    description: |-
+                      apiGroup of the IPPool.
+                      apiGroup must be fully qualified domain name.
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                  kind:
+                    description: |-
+                      kind of the IPPool.
+                      kind must consist of alphanumeric characters or '-', start with an alphabetic character, and end with an alphanumeric character.
+                    maxLength: 63
+                    minLength: 1
+                    pattern: ^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$
+                    type: string
+                  name:
+                    description: |-
+                      name of the IPPool.
+                      name must consist of lower case alphanumeric characters, '-' or '.', and must start and end with an alphanumeric character.
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                required:
+                - apiGroup
+                - kind
+                - name
+                type: object
+              bootOptions:
+                description: |-
+                  BootOptions are options that control the booting of Hardware. They apply to a template,
+                  and to tasks whose entries set no bootOptions, where they go on the first entry.
+                properties:
+                  bootMode:
+                    description: BootMode is the type of booting that will be done.
+                      One of "netboot", "isoboot", or "customboot".
+                    enum:
+                    - netboot
+                    - isoboot
+                    - iso
+                    - customboot
+                    type: string
+                  custombootConfig:
+                    description: |-
+                      CustombootConfig is the configuration for the "customboot" boot mode.
+                      This allows users to define custom BMC Actions.
+                    properties:
+                      postActions:
+                        description: |-
+                          PostActions are the BMC Actions that will be run after all Workflow Actions have completed.
+                          In most cases these Actions should get a Machine into a state where it can be powered off or rebooted and remove any mounted virtual media.
+                          These Actions will be run only if the main Workflow Actions complete successfully.
+                        items:
+                          description: |-
+                            Action represents the action to be performed.
+                            A single task can only perform one type of action.
+                            For example either PowerAction or OneTimeBootDeviceAction.
+                          maxProperties: 1
+                          properties:
+                            bootDevice:
+                              description: BootDevice is the device to set as the
+                                first boot device on the Machine.
+                              properties:
+                                device:
+                                  description: |-
+                                    Device is the name of the device to set as the first boot device: a bmclib boot device, such as pxe,
+                                    disk, cdrom, usb, usb_cdrom, uefi_http or bios. To boot virtual media, use the device the BMC
+                                    presents it as, for example usb_cdrom on some Supermicro, usb on NVIDIA's OpenBMC (GB200) and cdrom
+                                    where it is an optical device.
+                                  type: string
+                                efiBoot:
+                                  description: EFIBoot indicates whether the boot
+                                    device should be set to efiboot mode.
+                                  type: boolean
+                                persistent:
+                                  description: Persistent indicates whether the boot
+                                    device should be set persistently as the first
+                                    boot device.
+                                  type: boolean
+                              type: object
+                            networkBootConfig:
+                              description: |-
+                                NetworkBootConfig enables/disables network boot protocol capabilities (UEFI HTTP Boot,
+                                legacy PXE) in BIOS/UEFI firmware, and/or sets the URL UEFI HTTP Boot fetches its boot
+                                image from. Support for the specific BMC vendor is implemented in bmclib.
+                              minProperties: 1
+                              properties:
+                                httpBootEnabled:
+                                  description: |-
+                                    HTTPBootEnabled enables (true) or disables (false) UEFI HTTP Boot capability, IPv4 and
+                                    IPv6 both.
+                                  type: boolean
+                                httpBootTLSMode:
+                                  description: |-
+                                    HTTPBootTLSMode sets the TLS authentication mode UEFI HTTP Boot uses to connect to the HTTP
+                                    boot server: "None" allows fetching the boot image over plain HTTP, "OneWay" requires HTTPS
+                                    with the server authenticated by the client. Some hardware defaults to "OneWay", which
+                                    rejects an HTTPBootURL that isn't HTTPS. Independent of HTTPBootEnabled and HTTPBootURL.
+                                  enum:
+                                  - None
+                                  - OneWay
+                                  type: string
+                                httpBootURL:
+                                  description: |-
+                                    HTTPBootURL sets the URL UEFI HTTP Boot fetches its boot image from, via the standard
+                                    Redfish ComputerSystem.Boot.HttpBootUri property. Independent of HTTPBootEnabled: setting
+                                    the URL does not enable the capability, and enabling the capability does not require a URL.
+                                  format: uri
+                                  type: string
+                                  x-kubernetes-validations:
+                                  - message: httpBootURL must be an http or https
+                                      URL
+                                    rule: self.startsWith('http://') || self.startsWith('https://')
+                                pxeBootEnabled:
+                                  description: PXEBootEnabled enables (true) or disables
+                                    (false) legacy PXE boot capability.
+                                  type: boolean
+                              type: object
+                            oneTimeBootDeviceAction:
+                              description: |-
+                                OneTimeBootDeviceAction represents a baseboard management one time set boot device operation.
+
+                                Deprecated: This field is deprecated and will be removed in a future release. Use bootDevice instead.
+                              properties:
+                                device:
+                                  description: |-
+                                    Devices represents the boot devices, in order for setting one time boot.
+                                    Currently only the first device in the slice is used to set one time boot.
+                                  items:
+                                    description: BootDevice represents boot device
+                                      of the Machine.
+                                    type: string
+                                  type: array
+                                efiBoot:
+                                  description: EFIBoot instructs the machine to use
+                                    EFI boot.
+                                  type: boolean
+                              required:
+                              - device
+                              type: object
+                            powerAction:
+                              description: PowerAction represents a baseboard management
+                                power operation.
+                              enum:
+                              - "on"
+                              - "off"
+                              - soft
+                              - status
+                              - cycle
+                              - reset
+                              type: string
+                            secureBoot:
+                              description: |-
+                                SecureBoot represents a UEFI Secure Boot operation: enabling or disabling Secure Boot,
+                                resetting its key databases, or importing a certificate into one.
+                              maxProperties: 1
+                              minProperties: 1
+                              properties:
+                                allowCustomKeys:
+                                  description: |-
+                                    AllowCustomKeys enables (true) or disables (false) the platform's out-of-band acceptance
+                                    of custom UEFI Secure Boot keys. This is distinct from enabling Secure Boot itself and
+                                    from the standardized Setup/Audit/User/Deployed platform mode: it only gates whether a key
+                                    store change made through the BMC will be accepted. Not every BMC supports it; the Task
+                                    fails with the provider's error if the BMC doesn't.
+                                  type: boolean
+                                certificateImport:
+                                  description: CertificateImport imports a certificate
+                                    into a single Secure Boot key database.
+                                  properties:
+                                    certificatePEMConfigMapRef:
+                                      description: |-
+                                        CertificatePEMConfigMapRef references the key of a ConfigMap, in the namespace of the
+                                        Workflow, Job or Task, that holds the PEM-encoded certificate to import. A certificate
+                                        isn't secret, but is typically too large and too reused across Workflows to inline
+                                        directly into an Action.
+                                      properties:
+                                        key:
+                                          description: Key within the ConfigMap's
+                                            data.
+                                          minLength: 1
+                                          type: string
+                                        name:
+                                          description: Name of the ConfigMap.
+                                          minLength: 1
+                                          type: string
+                                      required:
+                                      - key
+                                      - name
+                                      type: object
+                                    database:
+                                      description: Database is the UEFI Secure Boot
+                                        key database to import the certificate into.
+                                      enum:
+                                      - PK
+                                      - KEK
+                                      - db
+                                      - dbx
+                                      type: string
+                                  required:
+                                  - certificatePEMConfigMapRef
+                                  - database
+                                  type: object
+                                databaseResetKeys:
+                                  description: DatabaseResetKeys resets a single Secure
+                                    Boot key database.
+                                  properties:
+                                    database:
+                                      description: |-
+                                        Database is the UEFI Secure Boot key database to reset. PK is not offered; use the
+                                        secureBoot resetKeys operation with DeletePK to clear it.
+                                      enum:
+                                      - db
+                                      - KEK
+                                      - dbx
+                                      type: string
+                                    resetType:
+                                      description: |-
+                                        ResetType is the type of key reset to perform: ResetAllKeysToDefault restores the
+                                        database to its platform default, DeleteAllKeys empties it.
+                                      enum:
+                                      - ResetAllKeysToDefault
+                                      - DeleteAllKeys
+                                      type: string
+                                  required:
+                                  - database
+                                  - resetType
+                                  type: object
+                                enable:
+                                  description: Enable enables (true) or disables (false)
+                                    UEFI Secure Boot.
+                                  type: boolean
+                                resetKeys:
+                                  description: |-
+                                    ResetKeys resets the Secure Boot key databases as a whole, PK included, as opposed to
+                                    DatabaseResetKeys which targets a single database other than PK.
+                                  properties:
+                                    resetType:
+                                      description: |-
+                                        ResetType is the type of key reset to perform: ResetAllKeysToDefault restores every
+                                        database to its platform default, DeleteAllKeys empties every database including PK, and
+                                        DeletePK empties only PK. DeleteAllKeys and DeletePK both put the firmware in Setup Mode.
+                                      enum:
+                                      - ResetAllKeysToDefault
+                                      - DeleteAllKeys
+                                      - DeletePK
+                                      type: string
+                                  required:
+                                  - resetType
+                                  type: object
+                              type: object
+                            virtualMediaAction:
+                              description: VirtualMediaAction represents a baseboard
+                                management virtual media insert/eject.
+                              properties:
+                                kind:
+                                  description: Kind represents the kind of virtual
+                                    media.
+                                  type: string
+                                mediaURL:
+                                  description: mediaURL represents the URL of the
+                                    image to be inserted into the virtual media, or
+                                    empty to eject media.
+                                  type: string
+                              required:
+                              - kind
+                              type: object
+                          type: object
+                        type: array
+                      preparingActions:
+                        description: |-
+                          PreparingActions are the BMC Actions that will be run before any Workflow Actions.
+                          In most cases these Actions should get a Machine into a state where a Tink Agent is running.
+                        items:
+                          description: |-
+                            Action represents the action to be performed.
+                            A single task can only perform one type of action.
+                            For example either PowerAction or OneTimeBootDeviceAction.
+                          maxProperties: 1
+                          properties:
+                            bootDevice:
+                              description: BootDevice is the device to set as the
+                                first boot device on the Machine.
+                              properties:
+                                device:
+                                  description: |-
+                                    Device is the name of the device to set as the first boot device: a bmclib boot device, such as pxe,
+                                    disk, cdrom, usb, usb_cdrom, uefi_http or bios. To boot virtual media, use the device the BMC
+                                    presents it as, for example usb_cdrom on some Supermicro, usb on NVIDIA's OpenBMC (GB200) and cdrom
+                                    where it is an optical device.
+                                  type: string
+                                efiBoot:
+                                  description: EFIBoot indicates whether the boot
+                                    device should be set to efiboot mode.
+                                  type: boolean
+                                persistent:
+                                  description: Persistent indicates whether the boot
+                                    device should be set persistently as the first
+                                    boot device.
+                                  type: boolean
+                              type: object
+                            networkBootConfig:
+                              description: |-
+                                NetworkBootConfig enables/disables network boot protocol capabilities (UEFI HTTP Boot,
+                                legacy PXE) in BIOS/UEFI firmware, and/or sets the URL UEFI HTTP Boot fetches its boot
+                                image from. Support for the specific BMC vendor is implemented in bmclib.
+                              minProperties: 1
+                              properties:
+                                httpBootEnabled:
+                                  description: |-
+                                    HTTPBootEnabled enables (true) or disables (false) UEFI HTTP Boot capability, IPv4 and
+                                    IPv6 both.
+                                  type: boolean
+                                httpBootTLSMode:
+                                  description: |-
+                                    HTTPBootTLSMode sets the TLS authentication mode UEFI HTTP Boot uses to connect to the HTTP
+                                    boot server: "None" allows fetching the boot image over plain HTTP, "OneWay" requires HTTPS
+                                    with the server authenticated by the client. Some hardware defaults to "OneWay", which
+                                    rejects an HTTPBootURL that isn't HTTPS. Independent of HTTPBootEnabled and HTTPBootURL.
+                                  enum:
+                                  - None
+                                  - OneWay
+                                  type: string
+                                httpBootURL:
+                                  description: |-
+                                    HTTPBootURL sets the URL UEFI HTTP Boot fetches its boot image from, via the standard
+                                    Redfish ComputerSystem.Boot.HttpBootUri property. Independent of HTTPBootEnabled: setting
+                                    the URL does not enable the capability, and enabling the capability does not require a URL.
+                                  format: uri
+                                  type: string
+                                  x-kubernetes-validations:
+                                  - message: httpBootURL must be an http or https
+                                      URL
+                                    rule: self.startsWith('http://') || self.startsWith('https://')
+                                pxeBootEnabled:
+                                  description: PXEBootEnabled enables (true) or disables
+                                    (false) legacy PXE boot capability.
+                                  type: boolean
+                              type: object
+                            oneTimeBootDeviceAction:
+                              description: |-
+                                OneTimeBootDeviceAction represents a baseboard management one time set boot device operation.
+
+                                Deprecated: This field is deprecated and will be removed in a future release. Use bootDevice instead.
+                              properties:
+                                device:
+                                  description: |-
+                                    Devices represents the boot devices, in order for setting one time boot.
+                                    Currently only the first device in the slice is used to set one time boot.
+                                  items:
+                                    description: BootDevice represents boot device
+                                      of the Machine.
+                                    type: string
+                                  type: array
+                                efiBoot:
+                                  description: EFIBoot instructs the machine to use
+                                    EFI boot.
+                                  type: boolean
+                              required:
+                              - device
+                              type: object
+                            powerAction:
+                              description: PowerAction represents a baseboard management
+                                power operation.
+                              enum:
+                              - "on"
+                              - "off"
+                              - soft
+                              - status
+                              - cycle
+                              - reset
+                              type: string
+                            secureBoot:
+                              description: |-
+                                SecureBoot represents a UEFI Secure Boot operation: enabling or disabling Secure Boot,
+                                resetting its key databases, or importing a certificate into one.
+                              maxProperties: 1
+                              minProperties: 1
+                              properties:
+                                allowCustomKeys:
+                                  description: |-
+                                    AllowCustomKeys enables (true) or disables (false) the platform's out-of-band acceptance
+                                    of custom UEFI Secure Boot keys. This is distinct from enabling Secure Boot itself and
+                                    from the standardized Setup/Audit/User/Deployed platform mode: it only gates whether a key
+                                    store change made through the BMC will be accepted. Not every BMC supports it; the Task
+                                    fails with the provider's error if the BMC doesn't.
+                                  type: boolean
+                                certificateImport:
+                                  description: CertificateImport imports a certificate
+                                    into a single Secure Boot key database.
+                                  properties:
+                                    certificatePEMConfigMapRef:
+                                      description: |-
+                                        CertificatePEMConfigMapRef references the key of a ConfigMap, in the namespace of the
+                                        Workflow, Job or Task, that holds the PEM-encoded certificate to import. A certificate
+                                        isn't secret, but is typically too large and too reused across Workflows to inline
+                                        directly into an Action.
+                                      properties:
+                                        key:
+                                          description: Key within the ConfigMap's
+                                            data.
+                                          minLength: 1
+                                          type: string
+                                        name:
+                                          description: Name of the ConfigMap.
+                                          minLength: 1
+                                          type: string
+                                      required:
+                                      - key
+                                      - name
+                                      type: object
+                                    database:
+                                      description: Database is the UEFI Secure Boot
+                                        key database to import the certificate into.
+                                      enum:
+                                      - PK
+                                      - KEK
+                                      - db
+                                      - dbx
+                                      type: string
+                                  required:
+                                  - certificatePEMConfigMapRef
+                                  - database
+                                  type: object
+                                databaseResetKeys:
+                                  description: DatabaseResetKeys resets a single Secure
+                                    Boot key database.
+                                  properties:
+                                    database:
+                                      description: |-
+                                        Database is the UEFI Secure Boot key database to reset. PK is not offered; use the
+                                        secureBoot resetKeys operation with DeletePK to clear it.
+                                      enum:
+                                      - db
+                                      - KEK
+                                      - dbx
+                                      type: string
+                                    resetType:
+                                      description: |-
+                                        ResetType is the type of key reset to perform: ResetAllKeysToDefault restores the
+                                        database to its platform default, DeleteAllKeys empties it.
+                                      enum:
+                                      - ResetAllKeysToDefault
+                                      - DeleteAllKeys
+                                      type: string
+                                  required:
+                                  - database
+                                  - resetType
+                                  type: object
+                                enable:
+                                  description: Enable enables (true) or disables (false)
+                                    UEFI Secure Boot.
+                                  type: boolean
+                                resetKeys:
+                                  description: |-
+                                    ResetKeys resets the Secure Boot key databases as a whole, PK included, as opposed to
+                                    DatabaseResetKeys which targets a single database other than PK.
+                                  properties:
+                                    resetType:
+                                      description: |-
+                                        ResetType is the type of key reset to perform: ResetAllKeysToDefault restores every
+                                        database to its platform default, DeleteAllKeys empties every database including PK, and
+                                        DeletePK empties only PK. DeleteAllKeys and DeletePK both put the firmware in Setup Mode.
+                                      enum:
+                                      - ResetAllKeysToDefault
+                                      - DeleteAllKeys
+                                      - DeletePK
+                                      type: string
+                                  required:
+                                  - resetType
+                                  type: object
+                              type: object
+                            virtualMediaAction:
+                              description: VirtualMediaAction represents a baseboard
+                                management virtual media insert/eject.
+                              properties:
+                                kind:
+                                  description: Kind represents the kind of virtual
+                                    media.
+                                  type: string
+                                mediaURL:
+                                  description: mediaURL represents the URL of the
+                                    image to be inserted into the virtual media, or
+                                    empty to eject media.
+                                  type: string
+                              required:
+                              - kind
+                              type: object
+                          type: object
+                        type: array
+                    type: object
+                  isoURL:
+                    description: |-
+                      ISOURL is the URL of the ISO that will be one-time booted.
+                      A HardwareRef that contains a spec.BmcRef must be provided.
+
+                      The format of the ISOURL must be http://$IP:$Port/iso/hook.iso
+                      The name of the ISO file must have the .iso extension, but the name can be anything.
+                      The $IP and $Port should generally point to the IP and Port of the Smee server
+                      as this is where the ISO patching endpoint lives.
+                      The controller will append the MAC address of the hardware in the ISO URL
+                      right before the iso file name in the URL.
+                      MAC address is then used to retrieve hardware specific information such as
+                      IPAM info, custom kernel cmd line args and populate the worker ID for the tink worker/agent.
+                      For ex. the above format would be replaced to http://$IP:$Port/iso/<macAddress>/hook.iso
+
+                      BootMode must be set to "isoboot".
+                    format: uri
+                    type: string
+                type: object
+              hardwareAffinity:
+                description: HardwareAffinity allows filtering for hardware.
+                properties:
+                  preferred:
+                    description: |-
+                      Preferred are the preferred hardware affinity terms. Hardware matching these terms are preferred according to the
+                      weights provided, but are not required.
+                    items:
+                      description: |-
+                        WeightedHardwareAffinityTerm is a HardwareAffinityTerm with an associated weight.  The weights of all the matched
+                        WeightedHardwareAffinityTerm fields are added per-hardware to find the most preferred hardware.
+                      properties:
+                        hardwareAffinityTerm:
+                          description: HardwareAffinityTerm is the term associated
+                            with the corresponding weight.
+                          properties:
+                            labelSelector:
+                              description: LabelSelector is used to select for particular
+                                hardware by label.
+                              properties:
+                                matchExpressions:
+                                  description: matchExpressions is a list of label
+                                    selector requirements. The requirements are ANDed.
+                                  items:
+                                    description: |-
+                                      A label selector requirement is a selector that contains values, a key, and an operator that
+                                      relates the key and values.
+                                    properties:
+                                      key:
+                                        description: key is the label key that the
+                                          selector applies to.
+                                        type: string
+                                      operator:
+                                        description: |-
+                                          operator represents a key's relationship to a set of values.
+                                          Valid operators are In, NotIn, Exists and DoesNotExist.
+                                        type: string
+                                      values:
+                                        description: |-
+                                          values is an array of string values. If the operator is In or NotIn,
+                                          the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                          the values array must be empty. This array is replaced during a strategic
+                                          merge patch.
+                                        items:
+                                          type: string
+                                        type: array
+                                        x-kubernetes-list-type: atomic
+                                    required:
+                                    - key
+                                    - operator
+                                    type: object
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                                matchLabels:
+                                  additionalProperties:
+                                    type: string
+                                  description: |-
+                                    matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                                    map is equivalent to an element of matchExpressions, whose key field is "key", the
+                                    operator is "In", and the values array contains only "value". The requirements are ANDed.
+                                  type: object
+                              type: object
+                              x-kubernetes-map-type: atomic
+                          required:
+                          - labelSelector
+                          type: object
+                        weight:
+                          description: Weight associated with matching the corresponding
+                            hardwareAffinityTerm, in the range 1-100.
+                          format: int32
+                          maximum: 100
+                          minimum: 1
+                          type: integer
+                      required:
+                      - hardwareAffinityTerm
+                      - weight
+                      type: object
+                    type: array
+                  required:
+                    description: |-
+                      Required are the required hardware affinity terms.  The terms are OR'd together, hardware must match one term to
+                      be considered.
+                    items:
+                      description: HardwareAffinityTerm is used to select for a particular
+                        existing hardware resource.
+                      properties:
+                        labelSelector:
+                          description: LabelSelector is used to select for particular
+                            hardware by label.
+                          properties:
+                            matchExpressions:
+                              description: matchExpressions is a list of label selector
+                                requirements. The requirements are ANDed.
+                              items:
+                                description: |-
+                                  A label selector requirement is a selector that contains values, a key, and an operator that
+                                  relates the key and values.
+                                properties:
+                                  key:
+                                    description: key is the label key that the selector
+                                      applies to.
+                                    type: string
+                                  operator:
+                                    description: |-
+                                      operator represents a key's relationship to a set of values.
+                                      Valid operators are In, NotIn, Exists and DoesNotExist.
+                                    type: string
+                                  values:
+                                    description: |-
+                                      values is an array of string values. If the operator is In or NotIn,
+                                      the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                      the values array must be empty. This array is replaced during a strategic
+                                      merge patch.
+                                    items:
+                                      type: string
+                                    type: array
+                                    x-kubernetes-list-type: atomic
+                                required:
+                                - key
+                                - operator
+                                type: object
+                              type: array
+                              x-kubernetes-list-type: atomic
+                            matchLabels:
+                              additionalProperties:
+                                type: string
+                              description: |-
+                                matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                                map is equivalent to an element of matchExpressions, whose key field is "key", the
+                                operator is "In", and the values array contains only "value". The requirements are ANDed.
+                              type: object
+                          type: object
+                          x-kubernetes-map-type: atomic
+                      required:
+                      - labelSelector
+                      type: object
+                    type: array
+                type: object
+              providerID:
+                description: 'ProviderID identifies the pool. It is informational:
+                  it names no infrastructure.'
+                maxLength: 512
+                minLength: 1
+                type: string
+              providerIDList:
+                description: |-
+                  ProviderIDList is the provider IDs of the pool's replicas, set by the controller from the
+                  TinkerbellMachines it created.
+                items:
+                  maxLength: 512
+                  minLength: 1
+                  type: string
+                maxItems: 10000
+                type: array
+                x-kubernetes-list-type: atomic
+              references:
+                additionalProperties:
+                  description: |-
+                    WorkflowReference names an object the machine's Workflow reads, in the format of a Tinkerbell
+                    v1alpha2 Reference. Name and Namespace are templates CAPT renders with the machine's
+                    variables: machine_name, machine_namespace, cluster_name, bootstrap_config_name,
+                    tinkerbell_machine_name, hardware_name and hardware_namespace. They may hold only literal
+                    text and {{ .variable }} substitutions.
+                  properties:
+                    group:
+                      description: Group of the object; empty for the core API group.
+                        Not templated.
+                      type: string
+                    name:
+                      description: Name of the object, as a template of literal text
+                        and {{ .variable }} substitutions.
+                      maxLength: 512
+                      minLength: 1
+                      type: string
+                    namespace:
+                      description: |-
+                        Namespace of the object, as a template of literal text and {{ .variable }}
+                        substitutions. Defaults to the machine's namespace, and must resolve to it.
+                      maxLength: 512
+                      type: string
+                    resource:
+                      description: Resource is the object's lowercase plural resource
+                        name. Not templated.
+                      minLength: 1
+                      type: string
+                    version:
+                      description: Version of the object's API. Not templated.
+                      minLength: 1
+                      type: string
+                  required:
+                  - name
+                  - resource
+                  - version
+                  type: object
+                description: |-
+                  References are added to the machine's Workflow as spec.references, so that templates in
+                  the Workflow's spec, such as vars, can read the objects they name as
+                  {{ .references.<key> }}. CAPT renders each reference's name and namespace as Go templates
+                  with the machine's variables (see WorkflowReference) when it creates the Workflow. Each
+                  must resolve into the machine's namespace. They apply only to a machine provisioned from
+                  tasks.
+                maxProperties: 16
+                type: object
+              tasks:
+                description: |-
+                  Tasks are the Tinkerbell v1alpha2 Tasks run in order to provision this machine, each
+                  given inline or by reference. Takes precedence over hardware annotations and the
+                  cluster's tasks or template. Mutually exclusive with TemplateInline and TemplateRef.
+                items:
+                  description: |-
+                    MachineTask is one Task the machine's Workflow runs, given inline or by reference, with the
+                    boot options applied around it, as in a task of a Tinkerbell v1alpha2 Workflow.
+                  properties:
+                    bootOptions:
+                      description: |-
+                        BootOptions are applied around this Task, as in a task of a v1alpha2 Workflow: the
+                        boot mode and netboot toggle before it, and netboot off, ISO eject and customboot post
+                        operations after it succeeds. They are used as written: a BootMode is carried out
+                        through the Hardware's BMC, so Tinkerbell fails the Workflow on Hardware without one.
+                        When no entry of the list sets BootOptions, the first entry gets the machine's
+                        spec.bootOptions, with netboot toggled.
+                      properties:
+                        bootMode:
+                          description: BootMode is the type of booting that will be
+                            done. One of "netboot", "isoboot", or "customboot".
+                          enum:
+                          - netboot
+                          - isoboot
+                          - customboot
+                          type: string
+                        customboot:
+                          description: |-
+                            Customboot is the configuration for the "customboot" boot mode.
+                            This allows users to define custom BMC Operations for pre and post a Task.
+                          properties:
+                            postOperations:
+                              description: |-
+                                PostOperations are the BMC operations that will be run after all Task Actions have completed.
+                                In most cases these operations should get a machine into a state where it can be powered off or rebooted and remove any mounted virtual media.
+                                These operations will be run only if all the associated Task Actions complete successfully.
+                              items:
+                                description: |-
+                                  BMCOperations defines the operations that can be performed against a BMC.
+                                  Only a single field in the struct should be defined at any given time
+                                  as only one operation can be performed at a time.
+                                  For example either PowerAction or BootDevice.
+                                properties:
+                                  bootDevice:
+                                    description: BootDevice is the device to set as
+                                      the first boot device on the Machine.
+                                    properties:
+                                      efiBoot:
+                                        description: EFIBoot indicates whether the
+                                          boot device should be set to efiboot mode.
+                                        type: boolean
+                                      name:
+                                        description: Name is the name of the device
+                                          to set as the first boot device.
+                                        type: string
+                                      persistent:
+                                        description: Persistent indicates whether
+                                          the boot device should be set persistently
+                                          as the first boot device.
+                                        type: boolean
+                                    type: object
+                                  networkBootConfig:
+                                    description: |-
+                                      NetworkBootConfig enables/disables network boot protocol capabilities (UEFI HTTP Boot,
+                                      legacy PXE) in BIOS/UEFI firmware, and/or sets the URL UEFI HTTP Boot fetches its boot
+                                      image from. Support for the specific BMC vendor is implemented in bmclib.
+                                    minProperties: 1
+                                    properties:
+                                      httpBootEnabled:
+                                        description: |-
+                                          HTTPBootEnabled enables (true) or disables (false) UEFI HTTP Boot capability, IPv4 and
+                                          IPv6 both.
+                                        type: boolean
+                                      httpBootTLSMode:
+                                        description: |-
+                                          HTTPBootTLSMode sets the TLS authentication mode UEFI HTTP Boot uses to connect to the HTTP
+                                          boot server: "None" allows fetching the boot image over plain HTTP, "OneWay" requires HTTPS
+                                          with the server authenticated by the client. Some hardware defaults to "OneWay", which
+                                          rejects an HTTPBootURL that isn't HTTPS. Independent of HTTPBootEnabled and HTTPBootURL.
+                                        enum:
+                                        - None
+                                        - OneWay
+                                        type: string
+                                      httpBootURL:
+                                        description: |-
+                                          HTTPBootURL sets the URL UEFI HTTP Boot fetches its boot image from, via the standard
+                                          Redfish ComputerSystem.Boot.HttpBootUri property. Independent of HTTPBootEnabled: setting
+                                          the URL does not enable the capability, and enabling the capability does not require a URL.
+                                        format: uri
+                                        type: string
+                                        x-kubernetes-validations:
+                                        - message: httpBootURL must be an http or
+                                            https URL
+                                          rule: self.startsWith('http://') || self.startsWith('https://')
+                                      pxeBootEnabled:
+                                        description: PXEBootEnabled enables (true)
+                                          or disables (false) legacy PXE boot capability.
+                                        type: boolean
+                                    type: object
+                                  powerAction:
+                                    allOf:
+                                    - enum:
+                                      - "on"
+                                      - "off"
+                                      - soft
+                                      - status
+                                      - cycle
+                                      - reset
+                                    - enum:
+                                      - "on"
+                                      - "off"
+                                      - soft
+                                      - status
+                                      - cycle
+                                      - reset
+                                    description: PowerAction represents a baseboard
+                                      management power operation.
+                                    type: string
+                                  timeoutSeconds:
+                                    description: |-
+                                      TimeoutSeconds defines the maximum time in seconds the Operation is allowed to run.
+                                      If not defined, the default from the runtime is used.
+                                    format: int64
+                                    type: integer
+                                  virtualMediaAction:
+                                    description: VirtualMediaAction represents a baseboard
+                                      management virtual media insert/eject.
+                                    properties:
+                                      kind:
+                                        description: Kind represents the kind of virtual
+                                          media.
+                                        type: string
+                                      mediaURL:
+                                        description: mediaURL represents the URL of
+                                          the image to be inserted into the virtual
+                                          media, or empty to eject media.
+                                        type: string
+                                    required:
+                                    - kind
+                                    type: object
+                                type: object
+                                x-kubernetes-validations:
+                                - message: only one of powerAction, bootDevice, virtualMediaAction,
+                                    or networkBootConfig can be specified
+                                  rule: '(has(self.powerAction) ? 1 : 0) + (has(self.bootDevice)
+                                    ? 1 : 0) + (has(self.virtualMediaAction) ? 1 :
+                                    0) + (has(self.networkBootConfig) ? 1 : 0) ==
+                                    1'
+                              type: array
+                            preOperations:
+                              description: |-
+                                PreOperations are the BMC operations that will be run before any Task Actions.
+                                In most cases these operations should get a machine into a state where a Tink Agent is running.
+                              items:
+                                description: |-
+                                  BMCOperations defines the operations that can be performed against a BMC.
+                                  Only a single field in the struct should be defined at any given time
+                                  as only one operation can be performed at a time.
+                                  For example either PowerAction or BootDevice.
+                                properties:
+                                  bootDevice:
+                                    description: BootDevice is the device to set as
+                                      the first boot device on the Machine.
+                                    properties:
+                                      efiBoot:
+                                        description: EFIBoot indicates whether the
+                                          boot device should be set to efiboot mode.
+                                        type: boolean
+                                      name:
+                                        description: Name is the name of the device
+                                          to set as the first boot device.
+                                        type: string
+                                      persistent:
+                                        description: Persistent indicates whether
+                                          the boot device should be set persistently
+                                          as the first boot device.
+                                        type: boolean
+                                    type: object
+                                  networkBootConfig:
+                                    description: |-
+                                      NetworkBootConfig enables/disables network boot protocol capabilities (UEFI HTTP Boot,
+                                      legacy PXE) in BIOS/UEFI firmware, and/or sets the URL UEFI HTTP Boot fetches its boot
+                                      image from. Support for the specific BMC vendor is implemented in bmclib.
+                                    minProperties: 1
+                                    properties:
+                                      httpBootEnabled:
+                                        description: |-
+                                          HTTPBootEnabled enables (true) or disables (false) UEFI HTTP Boot capability, IPv4 and
+                                          IPv6 both.
+                                        type: boolean
+                                      httpBootTLSMode:
+                                        description: |-
+                                          HTTPBootTLSMode sets the TLS authentication mode UEFI HTTP Boot uses to connect to the HTTP
+                                          boot server: "None" allows fetching the boot image over plain HTTP, "OneWay" requires HTTPS
+                                          with the server authenticated by the client. Some hardware defaults to "OneWay", which
+                                          rejects an HTTPBootURL that isn't HTTPS. Independent of HTTPBootEnabled and HTTPBootURL.
+                                        enum:
+                                        - None
+                                        - OneWay
+                                        type: string
+                                      httpBootURL:
+                                        description: |-
+                                          HTTPBootURL sets the URL UEFI HTTP Boot fetches its boot image from, via the standard
+                                          Redfish ComputerSystem.Boot.HttpBootUri property. Independent of HTTPBootEnabled: setting
+                                          the URL does not enable the capability, and enabling the capability does not require a URL.
+                                        format: uri
+                                        type: string
+                                        x-kubernetes-validations:
+                                        - message: httpBootURL must be an http or
+                                            https URL
+                                          rule: self.startsWith('http://') || self.startsWith('https://')
+                                      pxeBootEnabled:
+                                        description: PXEBootEnabled enables (true)
+                                          or disables (false) legacy PXE boot capability.
+                                        type: boolean
+                                    type: object
+                                  powerAction:
+                                    allOf:
+                                    - enum:
+                                      - "on"
+                                      - "off"
+                                      - soft
+                                      - status
+                                      - cycle
+                                      - reset
+                                    - enum:
+                                      - "on"
+                                      - "off"
+                                      - soft
+                                      - status
+                                      - cycle
+                                      - reset
+                                    description: PowerAction represents a baseboard
+                                      management power operation.
+                                    type: string
+                                  timeoutSeconds:
+                                    description: |-
+                                      TimeoutSeconds defines the maximum time in seconds the Operation is allowed to run.
+                                      If not defined, the default from the runtime is used.
+                                    format: int64
+                                    type: integer
+                                  virtualMediaAction:
+                                    description: VirtualMediaAction represents a baseboard
+                                      management virtual media insert/eject.
+                                    properties:
+                                      kind:
+                                        description: Kind represents the kind of virtual
+                                          media.
+                                        type: string
+                                      mediaURL:
+                                        description: mediaURL represents the URL of
+                                          the image to be inserted into the virtual
+                                          media, or empty to eject media.
+                                        type: string
+                                    required:
+                                    - kind
+                                    type: object
+                                type: object
+                                x-kubernetes-validations:
+                                - message: only one of powerAction, bootDevice, virtualMediaAction,
+                                    or networkBootConfig can be specified
+                                  rule: '(has(self.powerAction) ? 1 : 0) + (has(self.bootDevice)
+                                    ? 1 : 0) + (has(self.virtualMediaAction) ? 1 :
+                                    0) + (has(self.networkBootConfig) ? 1 : 0) ==
+                                    1'
+                              type: array
+                          type: object
+                        isoURL:
+                          description: |-
+                            ISOURL is the URL of the ISO that will be one-time booted.
+                            When this field is set, a job.bmc.tinkerbell.org object will be created
+                            for getting the associated Hardware into a CDROM booting state.
+                            A Workflow Hardware Reference that contains a bmc must be provided.
+                            BootMode must be set to "isoboot".
+                          format: uri
+                          type: string
+                        toggleNetboot:
+                          description: |-
+                            ToggleNetboot indicates whether the the field in the associated Hardware for allowing network booting should
+                            be enabled before the Task is executed and disabled after the Task has completed successfully.
+                            A Hardware Reference must be provided.
+                          type: boolean
+                      type: object
+                    name:
+                      description: |-
+                        Name identifies the entry. A Task CAPT creates from TaskInline is named
+                        <machine name>-<name>.
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    taskInline:
+                      description: |-
+                        TaskInline is a Task definition. CAPT creates it as a Task owned by the machine and
+                        deletes it with the machine. Its templates are rendered by Tinkerbell with v1alpha2
+                        data, such as {{ (index .hardware.spec.storageDevices 0).name }}. It cannot set
+                        references: those read other objects with the access Tinkerbell's Policy gives Tasks,
+                        which CAPT does not grant to whoever can write a machine; put them in a Task you
+                        manage and use TaskRef. Mutually exclusive with TaskRef.
+                      properties:
+                        actions:
+                          description: Actions are the list of individual Actions
+                            that are part of this Task.
+                          items:
+                            description: TaskAction represents a Task Action.
+                            properties:
+                              args:
+                                description: Args are a set of arguments to be passed
+                                  to the command executed by the container on launch.
+                                items:
+                                  type: string
+                                type: array
+                              background:
+                                description: |-
+                                  Background or Detach indicates that the Action should be run in the background and not block the execution of other Actions.
+                                  The Action will report back as successful before the Action is executed in the background.
+                                  Then the Action will be run in the background and move on to the next Action immediately without waiting for completion.
+                                  This is useful for Actions that do things like kexec, reboot, or power off a machine.
+                                type: boolean
+                              command:
+                                description: |-
+                                  Command defines the command to use when launching the image. It overrides the default command
+                                  (entrypoint) of the Action image. It is the path to an executable program, or a program name
+                                  resolved through the image's PATH, as Docker does. When omitted, the image's default
+                                  command/entrypoint is used.
+                                pattern: ^\S+$
+                                type: string
+                              env:
+                                additionalProperties:
+                                  type: string
+                                description: Env defines environment variables that
+                                  will be available inside a container.
+                                type: object
+                              if:
+                                description: |-
+                                  If determines whether the Action is executed. It is a string boolean:
+                                  the rendered value must be "true", "false", or "" (empty). Empty or
+                                  unset is treated as true. Rendered values other than "true", "false",
+                                  or "" are treated as false. The "true" and "false" values are case-insensitive,
+                                  so "True", "TRUE", "False", "FALSE" are all valid.
+
+                                  The value is typically a Go template that evaluates to the boolean, e.g.
+                                  "{{ eq .hardware.spec.arch \"amd64\" }}". Templating runs before
+                                  the result is parsed, so the template output — not the raw field — is what
+                                  must resolve to true/false/"".
+                                type: string
+                              image:
+                                description: |-
+                                  Image is an OCI image. Should generally be a fully qualified OCI image reference.
+                                  For example, quay.io/tinkerbell/actions/image2disk:v1.0.0 or docker.io/library/alpine:3.23
+                                type: string
+                              name:
+                                description: Name is a human readable name for the
+                                  Action.
+                                type: string
+                              namespaces:
+                                description: Namespaces defines the Linux namespaces
+                                  with which the container should configured.
+                                properties:
+                                  network:
+                                    description: Network defines the network namespace.
+                                    type: string
+                                  pid:
+                                    description: PID defines the PID namespace
+                                    type: string
+                                type: object
+                              retries:
+                                description: |-
+                                  Retries is the number of times the Action should be run until completed successfully.
+                                  Zero value means no retries.
+                                minimum: 0
+                                type: integer
+                              timeoutSeconds:
+                                description: |-
+                                  TimeoutSeconds is the total number of seconds the Action is allowed to run without completing
+                                  before marking it as timed out.
+                                  This includes all retries.
+                                format: int64
+                                type: integer
+                              volumes:
+                                description: Volumes defines the volumes that will
+                                  be mounted into the container.
+                                items:
+                                  description: "TaskVolume is a specification for
+                                    mounting a location on a Host into an Action container.\nVolumes
+                                    take the form {SRC-VOLUME-NAME | SRC-HOST-DIR}:TGT-CONTAINER-DIR:OPTIONS.\nWhen
+                                    specifying a VOLUME-NAME that does not exist it
+                                    will be created for you.\nExamples:\n\nRead-only
+                                    bind mount bound to /data\n\n\t/etc/data:/data:ro\n\nWritable
+                                    volume name bound to /data\n\n\tshared_volume:/data\n\nSee
+                                    https://docs.docker.com/storage/volumes/ for additional
+                                    details."
+                                  type: string
+                                type: array
+                            required:
+                            - image
+                            - name
+                            type: object
+                          type: array
+                        env:
+                          additionalProperties:
+                            type: string
+                          description: Env variables here are added to all Actions
+                            in the Task.
+                          type: object
+                        references:
+                          additionalProperties:
+                            description: TaskReference identifies a Kubernetes object,
+                              of any kind, whose contents are made available to templating.
+                            properties:
+                              group:
+                                description: |-
+                                  Group of the referent. Empty for the core API group.
+                                  More info: https://kubernetes.io/docs/reference/using-api/#api-groups
+                                type: string
+                              name:
+                                description: |-
+                                  Name of the referent.
+                                  More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                type: string
+                              namespace:
+                                description: |-
+                                  Namespace of the referent. Leave empty for cluster-scoped resources.
+                                  More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
+                                type: string
+                              resource:
+                                description: |-
+                                  Resource of the referent. Must be the pluralized kind of the referent. Must be all lowercase.
+                                  More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+                                type: string
+                              version:
+                                description: |-
+                                  API version of the referent.
+                                  More info: https://kubernetes.io/docs/reference/using-api/#api-versioning
+                                type: string
+                            required:
+                            - name
+                            - resource
+                            - version
+                            type: object
+                          description: |-
+                            References are dynamic and defined by the user.
+                            These will be available to use in Actions as template dot notation.
+
+                            For example, given the following reference:
+
+                            References:
+                              config:
+                                name: my-config
+                                namespace: tinkerbell
+                                resource: configmaps
+                                version: v1
+
+                            The following Action template string can be used access the reference:
+
+                            {{ .references.config.data.my-key }}
+                          type: object
+                        vars:
+                          additionalProperties:
+                            type: string
+                          description: Vars are custom variables that can be filled
+                            with arbitrary key-value pairs.
+                          type: object
+                        volumes:
+                          description: Volumes defined here are added to all Actions
+                            in the Task.
+                          items:
+                            description: "TaskVolume is a specification for mounting
+                              a location on a Host into an Action container.\nVolumes
+                              take the form {SRC-VOLUME-NAME | SRC-HOST-DIR}:TGT-CONTAINER-DIR:OPTIONS.\nWhen
+                              specifying a VOLUME-NAME that does not exist it will
+                              be created for you.\nExamples:\n\nRead-only bind mount
+                              bound to /data\n\n\t/etc/data:/data:ro\n\nWritable volume
+                              name bound to /data\n\n\tshared_volume:/data\n\nSee
+                              https://docs.docker.com/storage/volumes/ for additional
+                              details."
+                            type: string
+                          type: array
+                      required:
+                      - actions
+                      type: object
+                    taskRef:
+                      description: |-
+                        TaskRef names an existing Task. CAPT never creates, changes or deletes it.
+                        Mutually exclusive with TaskInline.
+                      properties:
+                        name:
+                          description: Name is the name of the Task.
+                          maxLength: 253
+                          minLength: 1
+                          type: string
+                        namespace:
+                          description: |-
+                            Namespace is the namespace of the Task. Defaults to the Tinkerbell namespace, where
+                            the machine's Workflow is created.
+                          type: string
+                      required:
+                      - name
+                      type: object
+                  required:
+                  - name
+                  type: object
+                  x-kubernetes-validations:
+                  - message: exactly one of taskRef and taskInline must be set
+                    rule: has(self.taskRef) != has(self.taskInline)
+                  - message: taskInline cannot set references; reference a Task you
+                      manage with taskRef instead
+                    rule: '!has(self.taskInline) || !has(self.taskInline.references)'
+                maxItems: 32
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              templateInline:
+                description: |-
+                  TemplateInline is an inline Tinkerbell Template definition for this machine.
+                  Takes precedence over hardware annotations and cluster-level templates.
+                  Mutually exclusive with Tasks and TemplateRef.
+                  This field is deprecated; use tasks.
+                type: string
+              templateRef:
+                description: |-
+                  TemplateRef is a reference to an existing Tinkerbell Template object whose spec.data will
+                  be used as the template for this machine. Takes precedence over hardware annotations and
+                  cluster-level templates. Mutually exclusive with Tasks and TemplateInline.
+                  When Namespace is omitted, defaults to the Hardware's namespace.
+                  This field is deprecated; use tasks.
+                properties:
+                  name:
+                    description: Name is the name of the object.
+                    type: string
+                  namespace:
+                    description: Namespace is the namespace of the object.
+                    type: string
+                required:
+                - name
+                type: object
+              vars:
+                additionalProperties:
+                  type: string
+                description: |-
+                  Vars are added to the machine's Workflow as spec.vars, unchanged. Tinkerbell renders them
+                  with the Workflow's references and Hardware, and Tasks read them as
+                  {{ .workflow.spec.vars.<key> }}. They apply only to a machine provisioned from tasks.
+                maxProperties: 32
+                type: object
+            type: object
+            x-kubernetes-validations:
+            - message: at most one of tasks, templateInline and templateRef may be
+                set
+              rule: '[has(self.tasks), has(self.templateInline), has(self.templateRef)].filter(x,
+                x).size() <= 1'
+            - message: references and vars apply to tasks and cannot be set with templateInline
+                or templateRef
+              rule: '!(has(self.references) || has(self.vars)) || !(has(self.templateInline)
+                || has(self.templateRef))'
+          status:
+            description: TinkerbellMachinePoolStatus defines the observed state of
+              TinkerbellMachinePool.
+            properties:
+              conditions:
+                description: Conditions defines current service state of the TinkerbellMachinePool.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                maxItems: 32
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              infrastructureMachineKind:
+                description: |-
+                  InfrastructureMachineKind is the kind of the machines behind the pool's replicas,
+                  TinkerbellMachine. Its presence opts the pool into Cluster API MachinePool Machines.
+                type: string
+              initialization:
+                description: |-
+                  Initialization provides observations of the TinkerbellMachinePool initialization process.
+                  NOTE: Fields in this struct are part of the Cluster API contract.
+                minProperties: 1
+                properties:
+                  provisioned:
+                    description: |-
+                      provisioned is true once the pool has been reconciled with bootstrap data available. A
+                      pool has no infrastructure of its own, so it does not wait for its replicas.
+                      NOTE: this field is part of the Cluster API contract.
+                    type: boolean
+                type: object
+              readyReplicas:
+                description: |-
+                  ReadyReplicas is the number of the pool's TinkerbellMachines that are provisioned and not
+                  being deleted.
+                format: int32
+                type: integer
+              replicas:
+                description: Replicas is the number of TinkerbellMachines the pool
+                  has, including ones being deleted.
+                format: int32
+                type: integer
+              upToDateReplicas:
+                description: |-
+                  UpToDateReplicas is the number of the pool's TinkerbellMachines, not being deleted, that
+                  were created from the pool's current configuration.
+                format: int32
+                type: integer
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
