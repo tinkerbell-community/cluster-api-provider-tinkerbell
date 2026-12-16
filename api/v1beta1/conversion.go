@@ -220,6 +220,8 @@ func ConvertMachineTemplateToHub(src *TinkerbellMachineTemplate, dst *infrav2.Ti
 		dst.Spec.Template.Spec.AddressFromPool = restored.Spec.Template.Spec.AddressFromPool
 		dst.Spec.Template.Spec.Deprovision = restored.Spec.Template.Spec.Deprovision
 		dst.Spec.Template.Spec.Interruptible = restored.Spec.Template.Spec.Interruptible
+		// v1beta1 templates have no status.
+		dst.Status = restored.Status
 	}
 
 	return nil

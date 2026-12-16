@@ -195,8 +195,7 @@ func Test_ParsePhases(t *testing.T) {
 	}
 }
 
-// machineTemplateCRD is the CRD the envtest below migrates: it has two versions and no status
-// subresource, so it is rewritten through the resource itself.
+// machineTemplateCRD is the CRD the envtest below migrates: it has two versions.
 const machineTemplateCRD = "tinkerbellmachinetemplates.infrastructure.cluster.x-k8s.io"
 
 // setStorageVersion makes version the storage version of crd.

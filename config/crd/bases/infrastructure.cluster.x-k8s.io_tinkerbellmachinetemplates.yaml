@@ -2686,6 +2686,50 @@ spec:
             required:
             - template
             type: object
+          status:
+            description: TinkerbellMachineTemplateStatus defines the observed state
+              of TinkerbellMachineTemplate.
+            properties:
+              capacity:
+                additionalProperties:
+                  anyOf:
+                  - type: integer
+                  - type: string
+                  pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                  x-kubernetes-int-or-string: true
+                description: |-
+                  Capacity is what a machine created from this template offers at least: the smallest CPU
+                  count and memory size among the Hardware the template can select, as far as Tinkerbell
+                  has an inventory of it. The cluster autoscaler reads it to scale a node group up from zero:
+                  https://github.com/kubernetes-sigs/cluster-api/blob/main/docs/proposals/20210310-opt-in-autoscaling-from-zero.md
+                  NOTE: this field is part of the Cluster API contract.
+                type: object
+              nodeInfo:
+                description: |-
+                  NodeInfo is the architecture and operating system of a Node created from this template.
+                  NOTE: this field is part of the Cluster API contract.
+                minProperties: 1
+                properties:
+                  architecture:
+                    description: |-
+                      Architecture is the CPU architecture of the Node. It is unset when the Hardware the
+                      template can select is not all of one architecture.
+                    enum:
+                    - amd64
+                    - arm64
+                    - s390x
+                    - ppc64le
+                    type: string
+                  operatingSystem:
+                    description: OperatingSystem is the operating system of the Node,
+                      such as linux.
+                    maxLength: 64
+                    minLength: 1
+                    type: string
+                type: object
+            type: object
         type: object
     served: true
     storage: true
+    subresources:
+      status: {}

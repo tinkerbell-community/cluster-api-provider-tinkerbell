@@ -55,6 +55,7 @@ import (
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/crdmigration"
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/machine"
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/machinepool"
+	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/machinetemplate"
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/controller/remediation"
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/pkg/build"
 	tinkcluster "github.com/tinkerbell/cluster-api-provider-tinkerbell/pkg/cluster"
@@ -239,6 +240,15 @@ func (c *config) setupReconcilers(ctx context.Context, log logr.Logger, rs *runt
 		Recorder:         recorder,
 	}).SetupWithManager(ctx, mgr, controller.Options{MaxConcurrentReconciles: c.TinkerbellMachineConcurrency}, rs); err != nil {
 		return fmt.Errorf("unable to setup TinkerbellRemediation controller: %w", err)
+	}
+
+	// One at a time is plenty: a template is only looked at when it changes and on a resync.
+	if err := (&machinetemplate.Reconciler{
+		Client:           mgr.GetClient(),
+		TinkerbellClient: result.Client,
+		WatchFilterValue: c.WatchFilterValue,
+	}).SetupWithManager(ctx, mgr, controller.Options{MaxConcurrentReconciles: 1}, rs); err != nil {
+		return fmt.Errorf("unable to setup TinkerbellMachineTemplate controller: %w", err)
 	}
 
 	if err := c.setupMachinePoolReconciler(ctx, log, rs, mgr); err != nil {

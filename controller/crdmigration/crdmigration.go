@@ -42,7 +42,7 @@ import (
 // +kubebuilder:rbac:groups=apiextensions.k8s.io,resources=customresourcedefinitions,verbs=get;list;watch
 // +kubebuilder:rbac:groups=apiextensions.k8s.io,resources=customresourcedefinitions;customresourcedefinitions/status,verbs=update;patch,resourceNames=tinkerbellclusters.infrastructure.cluster.x-k8s.io;tinkerbellclustertemplates.infrastructure.cluster.x-k8s.io;tinkerbellmachines.infrastructure.cluster.x-k8s.io;tinkerbellmachinetemplates.infrastructure.cluster.x-k8s.io;tinkerbellmachinepools.infrastructure.cluster.x-k8s.io;tinkerbellmachinepooltemplates.infrastructure.cluster.x-k8s.io;tinkerbellremediations.infrastructure.cluster.x-k8s.io;tinkerbellremediationtemplates.infrastructure.cluster.x-k8s.io
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=tinkerbellclusters;tinkerbellclustertemplates;tinkerbellmachines;tinkerbellmachinetemplates;tinkerbellmachinepools;tinkerbellmachinepooltemplates;tinkerbellremediations;tinkerbellremediationtemplates,verbs=get;list;patch
-// +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=tinkerbellclusters/status;tinkerbellmachines/status;tinkerbellmachinepools/status;tinkerbellremediations/status,verbs=patch
+// +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=tinkerbellclusters/status;tinkerbellmachines/status;tinkerbellmachinetemplates/status;tinkerbellmachinepools/status;tinkerbellremediations/status,verbs=patch
 
 // Config names every kind the provider has a CRD for, so a kind that gains a version later is
 // migrated without anyone having to remember it.
@@ -56,7 +56,7 @@ func Config() map[client.Object]crdmigrator.ByObjectConfig {
 		&infrastructurev1.TinkerbellCluster{}:             {UseStatusForStorageVersionMigration: true},
 		&infrastructurev1.TinkerbellClusterTemplate{}:     {},
 		&infrastructurev1.TinkerbellMachine{}:             {UseStatusForStorageVersionMigration: true},
-		&infrastructurev1.TinkerbellMachineTemplate{}:     {},
+		&infrastructurev1.TinkerbellMachineTemplate{}:     {UseStatusForStorageVersionMigration: true},
 		&infrastructurev1.TinkerbellMachinePool{}:         {UseStatusForStorageVersionMigration: true},
 		&infrastructurev1.TinkerbellMachinePoolTemplate{}: {},
 		&infrastructurev1.TinkerbellRemediation{}:         {UseStatusForStorageVersionMigration: true},

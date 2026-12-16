@@ -22,7 +22,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/apitesting/fuzzer"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	runtimeserializer "k8s.io/apimachinery/pkg/runtime/serializer"
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
@@ -515,6 +517,30 @@ func TestInterruptibleSurvivesRoundTrip(t *testing.T) {
 			t.Error("spec.template.spec.interruptible lost")
 		}
 	})
+}
+
+// v1beta1 templates have no status, so a v1beta1 client that reads a template and writes it back
+// would otherwise wipe what the autoscaler scales from zero with.
+func TestMachineTemplateStatusSurvivesRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	want := &infrav2.TinkerbellMachineTemplate{}
+	want.Status.Capacity = corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("8"), corev1.ResourceMemory: resource.MustParse("32Gi")}
+	want.Status.NodeInfo = infrav2.NodeInfo{Architecture: infrav2.ArchitectureArm64, OperatingSystem: "linux"}
+
+	spoke := &TinkerbellMachineTemplate{}
+	if err := ConvertMachineTemplateFromHub(spoke, want); err != nil {
+		t.Fatalf("ConvertMachineTemplateFromHub: %v", err)
+	}
+
+	got := &infrav2.TinkerbellMachineTemplate{}
+	if err := ConvertMachineTemplateToHub(spoke, got); err != nil {
+		t.Fatalf("ConvertMachineTemplateToHub: %v", err)
+	}
+
+	if diff := cmp.Diff(want.Status, got.Status); diff != "" {
+		t.Errorf("status lost in the round trip (-want +got):\n%s", diff)
+	}
 }
 
 func TestNodeLabelSyncSurvivesRoundTrip(t *testing.T) {

@@ -429,29 +429,17 @@ func (scope *machineReconcileScope) hardwareForMachine() (*tinkv2.Hardware, erro
 	}
 
 	// then fallback to searching for new hardware
-	hardwareSelector := scope.tinkerbellMachine.Spec.HardwareAffinity.DeepCopy()
-	if hardwareSelector == nil {
-		hardwareSelector = &infrastructurev1.HardwareAffinity{}
-	}
-	// if no terms are specified, we create an empty one to ensure we always query for non-selected hardware
-	if len(hardwareSelector.Required) == 0 {
-		hardwareSelector.Required = append(hardwareSelector.Required, infrastructurev1.HardwareAffinityTerm{})
+	selectors, err := HardwareSelectors(&scope.tinkerbellMachine.Spec.TinkerbellMachineConfig, scope.selectionRequirements()...)
+	if err != nil {
+		return nil, err
 	}
 
 	var matchingHardware []tinkv2.Hardware
 
 	// OR all of the required terms by selecting each individually, we could end up with duplicates in matchingHardware
 	// but it doesn't matter
-	for i := range hardwareSelector.Required {
+	for _, selector := range selectors {
 		var matched tinkv2.HardwareList
-
-		hardwareSelector.Required[i].LabelSelector.MatchExpressions = append(
-			hardwareSelector.Required[i].LabelSelector.MatchExpressions, scope.selectionRequirements()...)
-
-		selector, err := metav1.LabelSelectorAsSelector(&hardwareSelector.Required[i].LabelSelector)
-		if err != nil {
-			return nil, fmt.Errorf("converting label selector: %w", err)
-		}
 
 		if err := scope.tinkerbellClient.List(scope.ctx, &matched, &client.ListOptions{LabelSelector: selector}); err != nil {
 			return nil, fmt.Errorf("listing hardware without owner: %w", err)
@@ -463,7 +451,12 @@ func (scope *machineReconcileScope) hardwareForMachine() (*tinkv2.Hardware, erro
 	matchingHardware = slices.DeleteFunc(matchingHardware, func(hw tinkv2.Hardware) bool { return !selectable(&hw) })
 
 	// finally sort by our preferred affinity terms
-	cmp, err := byHardwareAffinity(matchingHardware, hardwareSelector.Preferred)
+	var preferred []infrastructurev1.WeightedHardwareAffinityTerm
+	if affinity := scope.tinkerbellMachine.Spec.HardwareAffinity; affinity != nil {
+		preferred = affinity.Preferred
+	}
+
+	cmp, err := byHardwareAffinity(matchingHardware, preferred)
 	if err != nil {
 		return nil, fmt.Errorf("sorting hardware by preference: %w", err)
 	}
@@ -477,20 +470,53 @@ func (scope *machineReconcileScope) hardwareForMachine() (*tinkv2.Hardware, erro
 	return nil, ErrNoHardwareAvailable
 }
 
-// selectionRequirements are added to every required affinity term: the Hardware is not owned
-// yet, is interruptible exactly when the machine asked for that and, for a machine placed in a
-// failure domain, belongs to that domain. There is no fallback to another domain, which would
-// defeat spreading, nor to Hardware of the other kind: a machine that must not be interrupted
-// never lands on Hardware that can be taken back, and interruptible machines leave the rest alone.
-func (scope *machineReconcileScope) selectionRequirements() []metav1.LabelSelectorRequirement {
+// HardwareSelectors returns the selectors of the Hardware a machine with this configuration can
+// use: one per required term of its hardwareAffinity, or a single one when it has none. A Hardware
+// that matches any of them can be used.
+//
+// Every selector also asks for Hardware that is interruptible exactly when the configuration is,
+// and for the extra requirements. There is no fallback to Hardware of the other kind: a machine
+// that must not be interrupted never lands on Hardware that can be taken back, and interruptible
+// machines leave the rest alone.
+func HardwareSelectors(config *infrastructurev1.TinkerbellMachineConfig, extra ...metav1.LabelSelectorRequirement) ([]labels.Selector, error) {
 	interruptible := metav1.LabelSelectorOpNotIn
-	if scope.tinkerbellMachine.Spec.Interruptible {
+	if config.Interruptible {
 		interruptible = metav1.LabelSelectorOpIn
 	}
 
+	requirements := append([]metav1.LabelSelectorRequirement{
+		{Key: InterruptibleLabel, Operator: interruptible, Values: []string{interruptibleValue}},
+	}, extra...)
+
+	// Without a term there is still one selector, so that the requirements are always applied.
+	terms := []infrastructurev1.HardwareAffinityTerm{{}}
+	if config.HardwareAffinity != nil && len(config.HardwareAffinity.Required) > 0 {
+		terms = config.HardwareAffinity.Required
+	}
+
+	selectors := make([]labels.Selector, 0, len(terms))
+
+	for i := range terms {
+		term := terms[i].LabelSelector.DeepCopy()
+		term.MatchExpressions = append(term.MatchExpressions, requirements...)
+
+		selector, err := metav1.LabelSelectorAsSelector(term)
+		if err != nil {
+			return nil, fmt.Errorf("converting label selector: %w", err)
+		}
+
+		selectors = append(selectors, selector)
+	}
+
+	return selectors, nil
+}
+
+// selectionRequirements are what a machine asks of the Hardware it selects beyond its
+// configuration: the Hardware is not owned yet and, for a machine placed in a failure domain,
+// belongs to that domain. There is no fallback to another domain, which would defeat spreading.
+func (scope *machineReconcileScope) selectionRequirements() []metav1.LabelSelectorRequirement {
 	requirements := []metav1.LabelSelectorRequirement{
 		{Key: HardwareOwnerNameLabel, Operator: metav1.LabelSelectorOpDoesNotExist},
-		{Key: InterruptibleLabel, Operator: interruptible, Values: []string{interruptibleValue}},
 	}
 
 	if domain := scope.failureDomain(); domain != "" {

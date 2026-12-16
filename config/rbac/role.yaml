@@ -113,6 +113,7 @@ rules:
   - tinkerbellclusters/status
   - tinkerbellmachinepools/status
   - tinkerbellmachines/status
+  - tinkerbellmachinetemplates/status
   verbs:
   - get
   - patch
@@ -122,7 +123,6 @@ rules:
   resources:
   - tinkerbellclustertemplates
   - tinkerbellmachinepooltemplates
-  - tinkerbellmachinetemplates
   verbs:
   - get
   - list
@@ -146,6 +146,7 @@ rules:
 - apiGroups:
   - infrastructure.cluster.x-k8s.io
   resources:
+  - tinkerbellmachinetemplates
   - tinkerbellremediationtemplates
   verbs:
   - get
