@@ -61,6 +61,10 @@ const (
 	// ProvisionedReason means the Workflow succeeded, now or before.
 	ProvisionedReason = "Provisioned"
 
+	// WorkflowNotCreatedReason means CAPT could not create the Workflow; the message says why, for
+	// example that neither the machine, its Hardware nor the cluster names tasks.
+	WorkflowNotCreatedReason = "WorkflowNotCreated"
+
 	// WaitingForWorkflowReason means the Workflow exists but has not started.
 	WaitingForWorkflowReason = "WaitingForWorkflow"
 

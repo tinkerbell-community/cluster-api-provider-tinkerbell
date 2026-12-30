@@ -8,7 +8,7 @@ Every TinkerbellMachine reports where it is:
 | --- | --- | --- |
 | `HardwareSelected` | a Hardware is claimed | `NoHardwareAvailable` (the message names the failure domain, when there is one), `HardwareClaimConflict` (another machine was faster; retried at once) |
 | `IPAddressClaimed` | the address from `addressFromPool` is on the Hardware | see [IPAM](IPAM.md) |
-| `Provisioned` | the Workflow succeeded | `WaitingForWorkflow`, `WorkflowRunning`, `WorkflowNotRendered`, `WorkflowFailed`, `WorkflowTimedOut`, `ProvisioningRetryLimitReached` |
+| `Provisioned` | the Workflow succeeded | `WorkflowNotCreated` (the message says why, for example `no tasks found`), `WaitingForWorkflow`, `WorkflowRunning`, `WorkflowNotRendered`, `WorkflowFailed`, `WorkflowTimedOut`, `ProvisioningRetryLimitReached` |
 | `Deleting` | set while the machine is deleted | `DeprovisioningHardware`, `PoweringOffHardware`, `ReleasingHardware` |
 | `Ready` | summary of the first three | the reason of the condition holding it back |
 

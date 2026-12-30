@@ -1847,6 +1847,13 @@ func Test_Machine_reconciliation_fails_when_no_tasks_configured(t *testing.T) {
 		Namespace: clusterNamespace,
 	}, &tinkv2.Workflow{})
 	g.Expect(lookupErr).To(HaveOccurred(), "Expected no Workflow to be created")
+
+	// The machine says why it is not being provisioned.
+	provisioned := conditions.Get(getTinkerbellMachine(g, client), infrastructurev1.ProvisionedCondition)
+	g.Expect(provisioned).NotTo(BeNil())
+	g.Expect(provisioned.Status).To(Equal(metav1.ConditionFalse))
+	g.Expect(provisioned.Reason).To(Equal(infrastructurev1.WorkflowNotCreatedReason))
+	g.Expect(provisioned.Message).To(ContainSubstring("no tasks found"))
 }
 
 // When Tinkerbell could not translate the Template a v1beta1 cluster names, the error says so.

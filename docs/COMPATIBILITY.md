@@ -236,17 +236,28 @@ The manager no longer has, or needs, any permission on `templates`.
 
 ### Before you upgrade
 
-A CRD field that is removed is dropped from stored objects when they are next read: a `v1beta2`
-object that still sets `templateInline` or `templateRef` has no provisioning source after the
-upgrade, and new machines from it fail with `no tasks found`. Machines that are already
-provisioned are not affected. With v0.14 (or any release from v0.10 on) still installed:
+A CRD field that is removed is dropped from stored objects when they are next read: an object
+that still sets `templateInline`, `templateRef` or `bootOptions.custombootConfig` has lost them
+after the upgrade, and new machines from an object without a provisioning source fail with
+`no tasks found` (the TinkerbellMachine's `Provisioned` condition says so, with reason
+`WorkflowNotCreated`). Machines that are already provisioned are not affected.
+
+This includes what was written through `v1beta1`. Since v0.7 CAPT stores every object as
+`v1beta2`, and up to v0.14 it stored a `v1beta1` `templateOverride` as `templateInline`, a
+`templateOverrideRef` as `templateRef` and `custombootConfig` as it was. Those objects lose the
+fields in the same way, and read back without them in `v1beta1` too: the `v1beta1` conversion
+described above applies to what is written through `v1beta1` from v0.15 on, not to what v0.14
+stored.
+
+With v0.14 (or any release from v0.10 on) still installed:
 
 1. Find what uses the removed fields:
 
    ```sh
    for kind in tinkerbellclusters tinkerbellmachinetemplates tinkerbellmachinepools tinkerbellmachinepooltemplates tinkerbellclustertemplates; do
      kubectl get "$kind" -A -o json | jq -r '.items[] | (.spec.template.spec // .spec) as $s
-       | select($s.templateInline or $s.templateRef) | "\(.kind) \(.metadata.namespace)/\(.metadata.name)"'
+       | select($s.templateInline or $s.templateRef or $s.bootOptions.custombootConfig or $s.bootOptions.bootMode == "iso")
+       | "\(.kind) \(.metadata.namespace)/\(.metadata.name)"'
    done
    kubectl get hardware -A -o json | jq -r '.items[]
      | select(.metadata.annotations["hardware.tinkerbell.org/capt-template-override"]) | "\(.metadata.namespace)/\(.metadata.name)"'
@@ -262,6 +273,13 @@ provisioned are not affected. With v0.14 (or any release from v0.10 on) still in
    `isoboot`. Every action has an operation: `oneTimeBootDeviceAction` is a `bootDevice`
    without `persistent`, and `secureBoot` keeps its name with `enabled`, `policy`, `resetKeys`
    and `certificateImport`.
+
+If you keep `v1beta1` manifests and would rather not rewrite them, applying them again after
+the upgrade does the same for what can be edited: the conversion webhook turns a
+TinkerbellCluster's `templateOverride` into `tasks`, and remembers a `templateOverrideRef`, as
+described above. It does not help a TinkerbellMachineTemplate that was upgraded with the
+removed fields: its spec is immutable, so the apply is refused. Apply the manifest under a new
+name and point the MachineDeployment, control plane or ClusterClass at that.
 
 Objects still stored as `v1beta1` (created before v0.7 on a cluster that never ran v0.14, whose
 migrator rewrote them) need nothing: they are converted when read.

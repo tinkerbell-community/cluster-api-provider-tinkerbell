@@ -198,14 +198,19 @@ func (e *errRequeueRequested) Error() string {
 	return "requeue requested"
 }
 
-// ensureWorkflow returns the machine's Workflow, creating it, and the Tasks or Template it runs,
-// when it does not exist yet (see createWorkflow).
+// ensureWorkflow returns the machine's Workflow, creating it, and the Tasks it runs, when it does
+// not exist yet (see createWorkflow). Why it could not be created is recorded on the machine: one
+// that names no tasks at any level, or a Task that does not exist, would otherwise wait with
+// nothing but a line in the manager's log to say so.
 func (scope *machineReconcileScope) ensureWorkflow(hw *tinkv2.Hardware) (*tinkv2.Workflow, error) {
 	wf, err := scope.getWorkflow()
 
 	switch {
 	case apierrors.IsNotFound(err):
 		if err := scope.createWorkflow(hw); err != nil {
+			scope.setCondition(infrastructurev1.ProvisionedCondition, metav1.ConditionFalse,
+				infrastructurev1.WorkflowNotCreatedReason, err.Error())
+
 			return nil, fmt.Errorf("failed to create workflow: %w", err)
 		}
 
