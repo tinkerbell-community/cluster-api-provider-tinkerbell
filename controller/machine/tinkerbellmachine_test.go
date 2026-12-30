@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"text/template"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/uuid"
@@ -121,6 +122,23 @@ func validCluster(name, namespace string) *clusterv1.Cluster {
 	}
 }
 
+// clusterTasks is the cluster-level tasks list of validTinkerbellCluster: one inline Task.
+func clusterTasks() []infrastructurev1.MachineTask {
+	return []infrastructurev1.MachineTask{{
+		Name: "test",
+		TaskInline: &infrastructurev1.TaskSpec{Actions: []infrastructurev1.TaskAction{{
+			Name:           "stream image",
+			Image:          "quay.io/tinkerbell/actions/oci2disk",
+			TimeoutSeconds: ptr.To[int64](600),
+			Env: map[string]string{
+				"IMG_URL":    "https://example.com/image.gz",
+				"DEST_DISK":  "/dev/sda",
+				"COMPRESSED": "true",
+			},
+		}}},
+	}}
+}
+
 //nolint:unparam
 func validTinkerbellCluster(name, namespace string) *infrastructurev1.TinkerbellCluster {
 	tinkCluster := &infrastructurev1.TinkerbellCluster{
@@ -141,7 +159,7 @@ func validTinkerbellCluster(name, namespace string) *infrastructurev1.Tinkerbell
 				Host: hardwareIP,
 				Port: 6443,
 			},
-			TemplateInline: "version: \"0.1\"\nname: test\nglobal_timeout: 6000\ntasks:\n  - name: \"test\"\n    worker: \"{{.device_1}}\"\n    actions:\n      - name: \"stream image\"\n        image: quay.io/tinkerbell/actions/oci2disk\n        timeout: 600\n        environment:\n          IMG_URL: https://example.com/image.gz\n          DEST_DISK: /dev/sda\n          COMPRESSED: true\n",
+			Tasks: clusterTasks(),
 		},
 		Status: infrastructurev1.TinkerbellClusterStatus{
 			Ready: true,
@@ -229,40 +247,12 @@ func validHardware(name, uuid, ip string, options ...testOptions) *tinkv2.Hardwa
 	return hw
 }
 
-func validTemplate(name, namespace string) *tinkv1.Template {
-	tmpl := `version: "0.1"
-name: ubuntu_provisioning
-global_timeout: 6000
-tasks:
-  - name: "os-installation"
-	worker: "{{.device_1}}"
-	volumes:
-	  - /dev:/dev
-	  - /dev/console:/dev/console
-	  - /lib/firmware:/lib/firmware:ro
-	actions:
-	  - name: "disk-wipe"
-		image: disk-wipe
-		timeout: 90`
-
-	return &tinkv1.Template{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: namespace,
-		},
-		Spec: tinkv1.TemplateSpec{
-			Data: &tmpl,
-		},
-	}
-}
-
 //nolint:unparam
 func validWorkflow(name, namespace string) *tinkv2.Workflow {
 	return &tinkv2.Workflow{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:        name,
-			Namespace:   namespace,
-			Annotations: map[string]string{conversion.AnnotationTemplate: name},
+			Name:      name,
+			Namespace: namespace,
 		},
 		Status: tinkv2.WorkflowStatus{
 			StartTime: &metav1.Time{},
@@ -283,30 +273,34 @@ func validWorkflow(name, namespace string) *tinkv2.Workflow {
 	}
 }
 
-// expectNativeWorkflow asserts that CAPT created the machine's Workflow to run, natively, the
-// v1alpha2 Tasks data converts to, and no v1alpha1 Template.
-func expectNativeWorkflow(g Gomega, cl client.Client, data string) {
+// expectTasksWorkflow asserts that CAPT created the machine's Workflow to run the Tasks it made
+// of the inline entries of tasks, named <machine>-<entry>.
+func expectTasksWorkflow(g Gomega, cl client.Client, tasks []infrastructurev1.MachineTask) {
 	ctx := context.Background()
 	key := types.NamespacedName{Name: tinkerbellMachineName, Namespace: clusterNamespace}
 
-	conv, err := conversion.ConvertTemplate(data, nil)
-	g.Expect(err).NotTo(HaveOccurred(), "the test template must convert")
-
-	tpl := &tinkv1.Template{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}}
-	want := conversion.TemplateTasks(tpl, conv)
-
 	workflow := &tinkv2.Workflow{}
 	g.Expect(cl.Get(ctx, key, workflow)).To(Succeed(), "Expected workflow to be created")
-	g.Expect(workflow.Spec.Tasks).To(HaveLen(len(want)))
+	g.Expect(workflow.Spec.Tasks).To(HaveLen(len(tasks)))
+	g.Expect(workflow.Annotations).NotTo(HaveKey(conversion.AnnotationTemplate))
 
-	for i := range want {
+	for i, entry := range tasks {
+		g.Expect(entry.TaskInline).NotTo(BeNil(), "the test entries are inline")
+
 		task := &tinkv2.Task{}
-		g.Expect(cl.Get(ctx, client.ObjectKeyFromObject(&want[i]), task)).To(Succeed(), "Expected Task %s to be created", want[i].Name)
-		g.Expect(task.Spec).To(Equal(want[i].Spec), "Task %s, diff: %s", task.Name, cmp.Diff(want[i].Spec, task.Spec))
+		name := types.NamespacedName{Name: tinkerbellMachineName + "-" + entry.Name, Namespace: clusterNamespace}
+		g.Expect(cl.Get(ctx, name, task)).To(Succeed(), "Expected Task %s to be created", name.Name)
+
+		g.Expect(task.Spec.Actions).To(HaveLen(len(entry.TaskInline.Actions)))
+
+		for j, action := range entry.TaskInline.Actions {
+			g.Expect(task.Spec.Actions[j].Name).To(Equal(action.Name), "Task %s, diff: %s", task.Name, cmp.Diff(entry.TaskInline, task.Spec))
+			g.Expect(task.Spec.Actions[j].Image).To(Equal(action.Image))
+			g.Expect(task.Spec.Actions[j].Env).To(Equal(action.Env))
+		}
+
 		g.Expect(workflow.Spec.Tasks[i].TaskRef).To(Equal(&tinkv2.SimpleReference{Name: task.Name}))
 	}
-
-	g.Expect(apierrors.IsNotFound(cl.Get(ctx, key, &tinkv1.Template{}))).To(BeTrue(), "Expected no Template for a template that converts")
 }
 
 func kubernetesClientWithObjects(t *testing.T, objects []runtime.Object) client.Client {
@@ -388,13 +382,12 @@ func Test_Machine_reconciliation_with_available_hardware(t *testing.T) {
 		Namespace: clusterNamespace,
 	}
 
-	// The cluster's template converts to v1alpha2, so the Workflow runs its Tasks natively and
-	// there is no v1alpha1 Template.
+	// The cluster's tasks become Tasks the Workflow runs, and there is no v1alpha1 Template.
 	t.Run("creates_tasks", func(t *testing.T) {
 		t.Parallel()
 		g := NewWithT(t)
 
-		expectNativeWorkflow(g, client, validTinkerbellCluster(clusterName, clusterNamespace).Spec.TemplateInline)
+		expectTasksWorkflow(g, client, validTinkerbellCluster(clusterName, clusterNamespace).Spec.Tasks)
 
 		task := &tinkv2.Task{}
 		g.Expect(client.Get(ctx, types.NamespacedName{Name: tinkerbellMachineName + "-test", Namespace: clusterNamespace}, task)).
@@ -625,7 +618,6 @@ func Test_Machine_reconciliation_workflow_complete(t *testing.T) {
 		validHardware(hardwareName, hardwareUUID, hardwareIP),
 		validMachine(machineName, clusterNamespace, clusterName),
 		validSecret(machineName, clusterNamespace),
-		validTemplate(tinkerbellMachineName, clusterNamespace),
 		validWorkflow(tinkerbellMachineName, clusterNamespace),
 	}
 
@@ -1702,25 +1694,22 @@ func machineReconciliationHardwareAffinityHelper(t *testing.T, fooOptions testOp
 	g.Expect(bazMachine.Spec.HardwareName).To(Equal(bazHardwareName))
 }
 
-func Test_Machine_reconciliation_uses_cluster_level_template_inline(t *testing.T) {
+func inlineTasksEntry(name, image string) []infrastructurev1.MachineTask {
+	return []infrastructurev1.MachineTask{{
+		Name:       name,
+		TaskInline: &infrastructurev1.TaskSpec{Actions: []infrastructurev1.TaskAction{{Name: name + "-action", Image: image, TimeoutSeconds: ptr.To[int64](90)}}},
+	}}
+}
+
+func Test_Machine_reconciliation_uses_cluster_level_tasks(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 
 	hardwareUUID := uuid.New().String()
 
-	clusterTemplateData := `version: "0.1"
-name: cluster_override
-global_timeout: 6000
-tasks:
-  - name: "cluster-task"
-    worker: "{{.device_1}}"
-    actions:
-      - name: "cluster-action"
-        image: cluster-image
-        timeout: 90`
-
+	tasks := inlineTasksEntry("cluster-task", "cluster-image")
 	tinkCluster := validTinkerbellCluster(clusterName, clusterNamespace)
-	tinkCluster.Spec.TemplateInline = clusterTemplateData
+	tinkCluster.Spec.Tasks = tasks
 
 	objects := []runtime.Object{
 		validTinkerbellMachine(tinkerbellMachineName, clusterNamespace, machineName, hardwareUUID),
@@ -1736,17 +1725,18 @@ tasks:
 	_, err := reconcileMachineWithClient(client, tinkerbellMachineName, clusterNamespace)
 	g.Expect(err).NotTo(HaveOccurred(), "Unexpected reconciliation error")
 
-	// The machine runs the Tasks the cluster-level template converts to.
-	expectNativeWorkflow(g, client, clusterTemplateData)
+	expectTasksWorkflow(g, client, tasks)
 }
 
+// A cluster written through v1beta1 with a templateOverrideRef runs the Tasks Tinkerbell
+// translated that Template to, which are the user's: CAPT references them.
 func Test_Machine_reconciliation_uses_cluster_level_template_ref(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 
 	hardwareUUID := uuid.New().String()
 
-	refTemplateData := `version: "0.1"
+	const refTemplateData = `version: "0.1"
 name: ref_override
 global_timeout: 6000
 tasks:
@@ -1756,28 +1746,23 @@ tasks:
       - name: "ref-action"
         image: ref-image
         timeout: 90`
-	refTemplate := &tinkv1.Template{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "my-shared-template",
-			Namespace: clusterNamespace,
-		},
-		Spec: tinkv1.TemplateSpec{
-			Data: &refTemplateData,
-		},
-	}
+
+	conv, err := conversion.ConvertTemplate(refTemplateData, template.FuncMap{})
+	g.Expect(err).NotTo(HaveOccurred())
+
+	translated := conversion.TemplateTasks(
+		&tinkv1.Template{ObjectMeta: metav1.ObjectMeta{Name: "my-shared-template", Namespace: clusterNamespace}}, conv)
+	g.Expect(translated).To(HaveLen(1))
 
 	tinkCluster := validTinkerbellCluster(clusterName, clusterNamespace)
-	tinkCluster.Spec.TemplateInline = "" // Clear so TemplateRef takes effect.
-	tinkCluster.Spec.TemplateRef = &infrastructurev1.ObjectRef{
-		Name:      "my-shared-template",
-		Namespace: clusterNamespace,
-	}
+	tinkCluster.Spec.Tasks = nil
+	tinkCluster.Annotations = map[string]string{infrastructurev1.AnnotationTemplateRef: "my-shared-template"}
 
 	objects := []runtime.Object{
 		validTinkerbellMachine(tinkerbellMachineName, clusterNamespace, machineName, hardwareUUID),
 		validCluster(clusterName, clusterNamespace),
 		tinkCluster,
-		refTemplate,
+		&translated[0],
 		validHardware(hardwareName, hardwareUUID, hardwareIP),
 		validMachine(machineName, clusterNamespace, clusterName),
 		validSecret(machineName, clusterNamespace),
@@ -1785,34 +1770,33 @@ tasks:
 
 	client := kubernetesClientWithObjects(t, objects)
 
-	_, err := reconcileMachineWithClient(client, tinkerbellMachineName, clusterNamespace)
+	_, err = reconcileMachineWithClient(client, tinkerbellMachineName, clusterNamespace)
 	g.Expect(err).NotTo(HaveOccurred(), "Unexpected reconciliation error")
 
-	// The machine runs the Tasks the referenced template converts to.
-	expectNativeWorkflow(g, client, refTemplateData)
+	workflow := &tinkv2.Workflow{}
+	g.Expect(client.Get(context.Background(), types.NamespacedName{Name: tinkerbellMachineName, Namespace: clusterNamespace}, workflow)).To(Succeed())
+	g.Expect(workflow.Spec.Tasks).To(HaveLen(1))
+	g.Expect(workflow.Spec.Tasks[0].TaskRef).To(Equal(&tinkv2.SimpleReference{Name: translated[0].Name}))
+
+	// The Task is the user's: CAPT creates no Task of its own and does not claim it.
+	tasks := &tinkv2.TaskList{}
+	g.Expect(client.List(context.Background(), tasks)).To(Succeed())
+	g.Expect(tasks.Items).To(HaveLen(1))
+	g.Expect(tasks.Items[0].Name).To(Equal(translated[0].Name))
 }
 
-func Test_Machine_reconciliation_uses_machine_level_template_inline(t *testing.T) {
+func Test_Machine_reconciliation_uses_machine_level_tasks(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 
 	hardwareUUID := uuid.New().String()
 
-	machineTemplateData := `version: "0.1"
-name: machine_inline
-global_timeout: 6000
-tasks:
-  - name: "machine-task"
-    worker: "{{.device_1}}"
-    actions:
-      - name: "machine-action"
-        image: machine-image
-        timeout: 90`
+	machineTasks := inlineTasksEntry("machine-task", "machine-image")
 
 	tinkMachine := validTinkerbellMachine(tinkerbellMachineName, clusterNamespace, machineName, hardwareUUID)
-	tinkMachine.Spec.TemplateInline = machineTemplateData
+	tinkMachine.Spec.Tasks = machineTasks
 
-	// Cluster also has a template — machine-level should take precedence.
+	// Cluster also has tasks: machine-level take precedence.
 	tinkCluster := validTinkerbellCluster(clusterName, clusterNamespace)
 
 	objects := []runtime.Object{
@@ -1829,72 +1813,18 @@ tasks:
 	_, err := reconcileMachineWithClient(client, tinkerbellMachineName, clusterNamespace)
 	g.Expect(err).NotTo(HaveOccurred(), "Unexpected reconciliation error")
 
-	// The machine runs the Tasks the machine-level template converts to, not the cluster-level one.
-	expectNativeWorkflow(g, client, machineTemplateData)
+	// The machine runs its own tasks, not the cluster-level ones.
+	expectTasksWorkflow(g, client, machineTasks)
 }
 
-func Test_Machine_reconciliation_uses_machine_level_template_ref(t *testing.T) {
-	t.Parallel()
-	g := NewWithT(t)
-
-	hardwareUUID := uuid.New().String()
-
-	refTemplateData := `version: "0.1"
-name: machine_ref
-global_timeout: 6000
-tasks:
-  - name: "machine-ref-task"
-    worker: "{{.device_1}}"
-    actions:
-      - name: "machine-ref-action"
-        image: machine-ref-image
-        timeout: 90`
-	refTemplate := &tinkv1.Template{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "my-machine-template",
-			Namespace: clusterNamespace,
-		},
-		Spec: tinkv1.TemplateSpec{
-			Data: &refTemplateData,
-		},
-	}
-
-	tinkMachine := validTinkerbellMachine(tinkerbellMachineName, clusterNamespace, machineName, hardwareUUID)
-	tinkMachine.Spec.TemplateRef = &infrastructurev1.ObjectRef{
-		Name:      "my-machine-template",
-		Namespace: clusterNamespace,
-	}
-
-	tinkCluster := validTinkerbellCluster(clusterName, clusterNamespace)
-	tinkCluster.Spec.TemplateInline = "" // Clear so machine-level ref is the only source.
-
-	objects := []runtime.Object{
-		tinkMachine,
-		validCluster(clusterName, clusterNamespace),
-		tinkCluster,
-		refTemplate,
-		validHardware(hardwareName, hardwareUUID, hardwareIP),
-		validMachine(machineName, clusterNamespace, clusterName),
-		validSecret(machineName, clusterNamespace),
-	}
-
-	client := kubernetesClientWithObjects(t, objects)
-
-	_, err := reconcileMachineWithClient(client, tinkerbellMachineName, clusterNamespace)
-	g.Expect(err).NotTo(HaveOccurred(), "Unexpected reconciliation error")
-
-	// The machine runs the Tasks the machine-level referenced template converts to.
-	expectNativeWorkflow(g, client, refTemplateData)
-}
-
-func Test_Machine_reconciliation_fails_when_no_template_configured(t *testing.T) {
+func Test_Machine_reconciliation_fails_when_no_tasks_configured(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 
 	hardwareUUID := uuid.New().String()
 
 	tinkCluster := validTinkerbellCluster(clusterName, clusterNamespace)
-	tinkCluster.Spec.TemplateInline = "" // No template at any level.
+	tinkCluster.Spec.Tasks = nil // No tasks at any level.
 
 	objects := []runtime.Object{
 		validTinkerbellMachine(tinkerbellMachineName, clusterNamespace, machineName, hardwareUUID),
@@ -1908,50 +1838,32 @@ func Test_Machine_reconciliation_fails_when_no_template_configured(t *testing.T)
 	client := kubernetesClientWithObjects(t, objects)
 
 	_, err := reconcileMachineWithClient(client, tinkerbellMachineName, clusterNamespace)
-	g.Expect(err).To(HaveOccurred(), "Expected reconciliation to fail when no template is configured")
-	g.Expect(err.Error()).To(ContainSubstring("no tasks or template found"))
+	g.Expect(err).To(HaveOccurred(), "Expected reconciliation to fail when no tasks are configured")
+	g.Expect(err.Error()).To(ContainSubstring("no tasks found"))
 
-	// Verify no Template resource was created.
-	ctx := context.Background()
-	template := &tinkv1.Template{}
-	lookupErr := client.Get(ctx, types.NamespacedName{
+	// Verify no Workflow was created.
+	lookupErr := client.Get(context.Background(), types.NamespacedName{
 		Name:      tinkerbellMachineName,
 		Namespace: clusterNamespace,
-	}, template)
-	g.Expect(lookupErr).To(HaveOccurred(), "Expected no Template to be created")
+	}, &tinkv2.Workflow{})
+	g.Expect(lookupErr).To(HaveOccurred(), "Expected no Workflow to be created")
 }
 
-func Test_Machine_reconciliation_fails_when_template_ref_has_no_data(t *testing.T) {
+// When Tinkerbell could not translate the Template a v1beta1 cluster names, the error says so.
+func Test_Machine_reconciliation_explains_a_template_that_was_not_translated(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 
 	hardwareUUID := uuid.New().String()
 
-	// Template exists but has nil spec.data.
-	refTemplate := &tinkv1.Template{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "empty-template",
-			Namespace: clusterNamespace,
-		},
-		Spec: tinkv1.TemplateSpec{
-			Data: nil,
-		},
-	}
-
-	tinkMachine := validTinkerbellMachine(tinkerbellMachineName, clusterNamespace, machineName, hardwareUUID)
-	tinkMachine.Spec.TemplateRef = &infrastructurev1.ObjectRef{
-		Name:      "empty-template",
-		Namespace: clusterNamespace,
-	}
-
 	tinkCluster := validTinkerbellCluster(clusterName, clusterNamespace)
-	tinkCluster.Spec.TemplateInline = "" // Clear cluster-level template.
+	tinkCluster.Spec.Tasks = nil
+	tinkCluster.Annotations = map[string]string{infrastructurev1.AnnotationNotTranslated: "template uses range"}
 
 	objects := []runtime.Object{
-		tinkMachine,
+		validTinkerbellMachine(tinkerbellMachineName, clusterNamespace, machineName, hardwareUUID),
 		validCluster(clusterName, clusterNamespace),
 		tinkCluster,
-		refTemplate,
 		validHardware(hardwareName, hardwareUUID, hardwareIP),
 		validMachine(machineName, clusterNamespace, clusterName),
 		validSecret(machineName, clusterNamespace),
@@ -1960,8 +1872,8 @@ func Test_Machine_reconciliation_fails_when_template_ref_has_no_data(t *testing.
 	client := kubernetesClientWithObjects(t, objects)
 
 	_, err := reconcileMachineWithClient(client, tinkerbellMachineName, clusterNamespace)
-	g.Expect(err).To(HaveOccurred(), "Expected reconciliation to fail when template ref has no data")
-	g.Expect(err.Error()).To(ContainSubstring("has no spec.data"))
+	g.Expect(err).To(HaveOccurred())
+	g.Expect(err.Error()).To(SatisfyAll(ContainSubstring("no tasks found"), ContainSubstring("template uses range")))
 }
 
 func Test_Machine_reconciliation_pausing(t *testing.T) {

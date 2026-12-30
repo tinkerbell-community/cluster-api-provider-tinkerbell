@@ -34,7 +34,7 @@ func Test_tinkerbell_cluster_template_immutability(t *testing.T) {
 			return &v1beta2.TinkerbellClusterTemplate{
 				Spec: v1beta2.TinkerbellClusterTemplateSpec{
 					Template: v1beta2.TinkerbellClusterTemplateResource{
-						Spec: v1beta2.TinkerbellClusterSpec{TemplateInline: marker},
+						Spec: v1beta2.TinkerbellClusterSpec{Tasks: []v1beta2.MachineTask{{Name: marker, TaskRef: &v1beta2.TaskRef{Name: marker}}}},
 					},
 				},
 			}

@@ -17,7 +17,6 @@ limitations under the License.
 package v1beta2
 
 import (
-	tinkv1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ipamv1 "sigs.k8s.io/cluster-api/api/ipam/v1beta2"
@@ -41,13 +40,10 @@ const (
 // TinkerbellMachineConfig contains user-configurable fields that define how a machine
 // should be provisioned. These fields are safe to set in a TinkerbellMachineTemplate
 // and will be copied into each TinkerbellMachine created from the template.
-//
-// +kubebuilder:validation:XValidation:rule="[has(self.tasks), has(self.templateInline), has(self.templateRef)].filter(x, x).size() <= 1",message="at most one of tasks, templateInline and templateRef may be set"
-// +kubebuilder:validation:XValidation:rule="!(has(self.references) || has(self.vars)) || !(has(self.templateInline) || has(self.templateRef))",message="references and vars apply to tasks and cannot be set with templateInline or templateRef"
 type TinkerbellMachineConfig struct {
 	// Tasks are the Tinkerbell v1alpha2 Tasks run in order to provision this machine, each
 	// given inline or by reference. Takes precedence over hardware annotations and the
-	// cluster's tasks or template. Mutually exclusive with TemplateInline and TemplateRef.
+	// cluster's tasks.
 	//
 	// +optional
 	// +listType=map
@@ -60,8 +56,7 @@ type TinkerbellMachineConfig struct {
 	// the Workflow's spec, such as vars, can read the objects they name as
 	// {{ .references.<key> }}. CAPT renders each reference's name and namespace as Go templates
 	// with the machine's variables (see WorkflowReference) when it creates the Workflow. Each
-	// must resolve into the machine's namespace. They apply only to a machine provisioned from
-	// tasks.
+	// must resolve into the machine's namespace.
 	//
 	// +optional
 	// +kubebuilder:validation:MaxProperties=16
@@ -69,7 +64,7 @@ type TinkerbellMachineConfig struct {
 
 	// Vars are added to the machine's Workflow as spec.vars, unchanged. Tinkerbell renders them
 	// with the Workflow's references and Hardware, and Tasks read them as
-	// {{ .workflow.spec.vars.<key> }}. They apply only to a machine provisioned from tasks.
+	// {{ .workflow.spec.vars.<key> }}.
 	//
 	// +optional
 	// +kubebuilder:validation:MaxProperties=32
@@ -84,28 +79,11 @@ type TinkerbellMachineConfig struct {
 	// Hardware must have a BMC, and the machine the address the previous one had. In every
 	// other case the machine is provisioned as usual.
 	//
-	// No Workflow runs for a reused disk, so nothing the Tasks or the template do beyond
-	// installing the image is repeated.
+	// No Workflow runs for a reused disk, so nothing the Tasks do beyond installing the image
+	// is repeated.
 	//
 	// +optional
 	ReuseInstalledImage bool `json:"reuseInstalledImage,omitempty"`
-
-	// TemplateInline is an inline Tinkerbell Template definition for this machine.
-	// Takes precedence over hardware annotations and cluster-level templates.
-	// Mutually exclusive with Tasks and TemplateRef.
-	// This field is deprecated; use tasks.
-	//
-	// +optional
-	TemplateInline string `json:"templateInline,omitempty"`
-
-	// TemplateRef is a reference to an existing Tinkerbell Template object whose spec.data will
-	// be used as the template for this machine. Takes precedence over hardware annotations and
-	// cluster-level templates. Mutually exclusive with Tasks and TemplateInline.
-	// When Namespace is omitted, defaults to the Hardware's namespace.
-	// This field is deprecated; use tasks.
-	//
-	// +optional
-	TemplateRef *ObjectRef `json:"templateRef,omitempty"`
 
 	// HardwareAffinity allows filtering for hardware.
 	// +optional
@@ -117,10 +95,10 @@ type TinkerbellMachineConfig struct {
 	// +optional
 	Interruptible bool `json:"interruptible,omitempty"`
 
-	// BootOptions are options that control the booting of Hardware. They apply to a template,
-	// and to tasks whose entries set no bootOptions, where they go on the first entry.
+	// BootOptions are options that control the booting of Hardware. They apply when no entry
+	// of the tasks sets bootOptions of its own, and then go on the first entry.
 	// +optional
-	BootOptions BootOptions `json:"bootOptions,omitempty"`
+	BootOptions BootOptions `json:"bootOptions,omitempty,omitzero"`
 
 	// AddressFromPool names a Cluster API IPAM pool an address is claimed from for the
 	// machine's primary network interface (spec.interfaces[0] on the selected Hardware).
@@ -160,10 +138,14 @@ type TinkerbellMachineSpec struct {
 	ProviderID string `json:"providerID,omitempty"`
 }
 
-// BootOptions are options that control the booting of Hardware.
+// BootOptions are options that control the booting of Hardware: how the machine is brought
+// into the environment its first Task runs in. Netboot is allowed on the Hardware for the
+// duration of that Task in every case.
+//
+// +kubebuilder:validation:XValidation:rule="!has(self.customboot) || (has(self.bootMode) && self.bootMode == 'customboot')",message="customboot needs bootMode customboot"
 type BootOptions struct {
 	// ISOURL is the URL of the ISO that will be one-time booted.
-	// A HardwareRef that contains a spec.BmcRef must be provided.
+	// The Hardware must have a BMC.
 	//
 	// The format of the ISOURL must be http://$IP:$Port/iso/hook.iso
 	// The name of the ISO file must have the .iso extension, but the name can be anything.
@@ -180,14 +162,21 @@ type BootOptions struct {
 	// +kubebuilder:validation:Format=uri
 	ISOURL string `json:"isoURL,omitempty"`
 
-	// BootMode is the type of booting that will be done. One of "netboot", "isoboot", or "customboot".
+	// BootMode is the type of booting that will be done, through the Hardware's BMC. One of
+	// "netboot", "isoboot", or "customboot". It is ignored for Hardware without a BMC.
 	// +optional
-	// +kubebuilder:validation:Enum=netboot;isoboot;iso;customboot
-	BootMode tinkv1.BootMode `json:"bootMode,omitempty"`
+	// +kubebuilder:validation:Enum=netboot;isoboot;customboot
+	BootMode TaskBootMode `json:"bootMode,omitempty"`
 
-	// CustombootConfig is the configuration for the "customboot" boot mode.
-	// This allows users to define custom BMC Actions.
-	CustombootConfig tinkv1.CustombootConfig `json:"custombootConfig,omitempty,omitzero"`
+	// Customboot is the configuration for the "customboot" boot mode: the BMC operations run
+	// before the first Task and after the last one succeeds.
+	// +optional
+	Customboot *TaskCustomboot `json:"customboot,omitempty"`
+}
+
+// IsZero reports whether the boot options ask for nothing.
+func (b BootOptions) IsZero() bool {
+	return b.ISOURL == "" && b.BootMode == "" && (b.Customboot == nil || b.Customboot.IsZero())
 }
 
 // HardwareAffinity defines the required and preferred hardware affinities.
@@ -238,7 +227,7 @@ type TinkerbellMachineStatus struct {
 	State *TinkerbellResourceStatus `json:"state,omitempty"`
 
 	// TargetNamespace is the resolved namespace where Tinkerbell resources
-	// (Template, Workflow, Job) for this machine are created.
+	// (Task, Workflow, Job) for this machine are created.
 	// It is computed once during hardware selection and persisted so that subsequent
 	// reconcile loops (including deletion when the Hardware object may be gone) always
 	// target the correct namespace without re-deriving it.

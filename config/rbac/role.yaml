@@ -188,8 +188,6 @@ rules:
   - tinkerbell.org
   resources:
   - tasks
-  - templates
-  - templates/status
   - workflows
   - workflows/status
   verbs:

@@ -28,36 +28,19 @@ import (
 	"github.com/tinkerbell/cluster-api-provider-tinkerbell/pkg/workflowref"
 )
 
-// referencesRuleMessage is the message of the TinkerbellMachineConfig CEL rule that keeps
-// references and vars away from the deprecated template fields.
-const referencesRuleMessage = "references and vars apply to tasks and cannot be set with templateInline or templateRef"
-
-// validateReferences checks the references and vars of the machine config at path, for a
-// machine in namespace:
+// validateReferences checks the references of the machine config at path, for a machine in
+// namespace:
 //   - group, version and resource are not templates;
 //   - name and namespace are literal text and {{ .variable }} substitutions of known machine
 //     variables, checked without running them, so a misspelt variable is caught before any
 //     machine exists and nothing a machine writer submits runs at admission;
 //   - a literal namespace is empty or the machine's (a templated one is checked when the
-//     Workflow is created);
-//   - neither field is set next to templateInline or templateRef.
-//
-// The CRD's CEL rule says the last; the webhook also sees a v1beta1 write whose conversion
-// restores stashed references next to a template.
+//     Workflow is created).
 func validateReferences(path *field.Path, namespace string, config *infrastructurev1.TinkerbellMachineConfig) field.ErrorList {
-	var errs field.ErrorList
+	errs := make(field.ErrorList, 0, len(config.References))
 
 	for _, key := range slices.Sorted(maps.Keys(config.References)) {
 		errs = append(errs, validateReference(path.Child("references").Key(key), namespace, config.References[key])...)
-	}
-
-	if config.TemplateInline != "" || config.TemplateRef != nil {
-		switch {
-		case len(config.References) > 0:
-			errs = append(errs, field.Forbidden(path.Child("references"), referencesRuleMessage))
-		case len(config.Vars) > 0:
-			errs = append(errs, field.Forbidden(path.Child("vars"), referencesRuleMessage))
-		}
 	}
 
 	return errs

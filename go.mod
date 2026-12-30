@@ -101,4 +101,4 @@ require (
 
 replace github.com/tinkerbell/cluster-api-provider-tinkerbell/api => ./api
 
-replace github.com/tinkerbell/tinkerbell/api => github.com/tinkerbell-community/tinkerbell/api v0.29.0
+replace github.com/tinkerbell/tinkerbell/api => github.com/tinkerbell-community/tinkerbell/api v0.30.0-alpha.1

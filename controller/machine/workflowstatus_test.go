@@ -96,7 +96,7 @@ func Test_outcomeOf(t *testing.T) {
 		},
 		"timed out": {conditions: statusFor(workflowTimedOut).Conditions, want: workflowTimedOut},
 		"another condition only": {
-			conditions: []metav1.Condition{{Type: tinkv2.Queued, Status: metav1.ConditionTrue, Reason: tinkv2.QueuedReasonWaitingForWorkflow}},
+			conditions: []metav1.Condition{{Type: tinkv2.TemplateRenderedSuccess, Status: metav1.ConditionTrue, Reason: "Rendered"}},
 			want:       workflowWaiting,
 		},
 	}

@@ -74,7 +74,7 @@ Cluster API Provider Tinkerbell does not assume all hardware configured in Tinke
 To make Tinkerbell Hardware available create a `Hardware` resource in the management cluster.
 Hardware objects should live in the same namespace as the Tinkerbell stack
 (specifically where `tink-controller` lives). CAPT will automatically create
-the Workflow, and the Tasks or Template it runs, in the Hardware's namespace,
+the Workflow, and the Tasks it runs, in the Hardware's namespace,
 even if the CAPI objects are in a different namespace.
 
 CAPT works with `tinkerbell.org/v1alpha2` Hardware. Hardware written as `v1alpha1` is still
@@ -99,8 +99,8 @@ The `ipam.hostname` field is optional but recommended.
 The interface's `netboot` block and `labels` field are also optional. Labels are used
 for [hardware affinity](#select-your-hardware) matching.
 
-**NOTE:** If the Hardware has a BMC — `spec.bmc.host`, or for Hardware created as
-`v1alpha1`, a `spec.bmcRef` to a bmc `Machine` — CAPT uses it for boot mode
+**NOTE:** If the Hardware has a BMC — `spec.bmc.host`, which Tinkerbell also fills in for
+Hardware created as `v1alpha1` with a `spec.bmcRef` to a bmc `Machine` — CAPT uses it for boot mode
 operations (netboot, ISO, custom) and for powering off the machine during
 deletion, with bmc Jobs that reference the Hardware. If the Hardware has **no** BMC,
 the `bootOptions.bootMode` setting on the `TinkerbellMachineTemplate` is silently
@@ -192,7 +192,7 @@ export POD_CIDR=172.25.0.0/16
 For the purpose of this tutorial, we'll name our cluster capi-quickstart.
 
 The `--target-namespace` specifies where CAPI objects (Cluster, Machine, etc.)
-are created. CAPT will automatically create Tinkerbell resources (Template,
+are created. CAPT will automatically create Tinkerbell resources (Tasks,
 Workflow) in the same namespace as the selected Hardware, even if that differs
 from the CAPI namespace. For the simplest setup, use the namespace where both
 the Tink stack and Hardware objects live.
@@ -201,7 +201,7 @@ the Tink stack and Hardware objects live.
 
 CAPI objects and Tinkerbell objects do not need to be in the same namespace.
 For example, you can have CAPI objects in a `capi-cluster` namespace while
-Hardware lives in the `tinkerbell` namespace. CAPT will create Template,
+Hardware lives in the `tinkerbell` namespace. CAPT will create Task,
 Workflow, and Job resources in the Hardware's namespace and use label-based
 watches to reconcile them back to the `TinkerbellMachine`.
 
@@ -281,12 +281,10 @@ one of:
 
 Inline Tasks and references can be mixed. CAPT creates one Workflow per machine that runs the
 entries in order on the machine's Hardware, so what you write maps one to one onto a `v1alpha2`
-Workflow. The fields of `tasks` keep the shape of Tinkerbell's earlier `v1alpha2` (v0.28);
-CAPT converts each entry when it creates the Workflow, as
-[Compatibility](COMPATIBILITY.md#tinkerbell) describes. Template paths of that
-shape in inline Tasks keep working: CAPT rewrites them (and reports, as a
-`TaskTemplatePathsNotRewritten` event, any it cannot). Tasks you manage are Tinkerbell objects
-and use the current paths shown below. A list holds at most 32 entries.
+Workflow. The fields of `tasks` are CAPT's own copies of Tinkerbell's; CAPT converts each entry
+when it creates the Workflow, as [Compatibility](COMPATIBILITY.md#tinkerbell) describes. The
+template text of an inline Task is passed on as written, so inline Tasks and Tasks you manage
+both use Tinkerbell's current `v1alpha2` paths, shown below. A list holds at most 32 entries.
 
 Here is an example that streams an OS image to disk, configures cloud-init for the
 Tinkerbell metadata service, and kexecs into the installed OS:
@@ -408,39 +406,38 @@ customboot `postOperations` apply after it succeeds.
 - **If no entry sets them**, the first entry gets the boot options CAPT has always applied:
   netboot toggled, plus the machine's `spec.bootOptions` boot mode when the Hardware has a BMC
   (see [Boot modes](#boot-modes)). With several entries, the "after" steps then run after the
-  first one; set `bootOptions` on the entries to place them yourself. A `custombootConfig` with
-  template expressions is refused here (`TemplatedCustombootConfig`): its `v1alpha1` data would
-  render as `v1alpha2`.
+  first one; set `bootOptions` on the entries to place them yourself.
 
 When the entries set boot options, `spec.bootOptions` is ignored, and CAPT records a
 `BootOptionsIgnored` warning if it is set.
 
-##### Task and template selection precedence
+##### Task selection precedence
 
 When CAPT resolves what a machine runs, it evaluates these sources in order and uses the first
-one found, whatever its style:
+one found:
 
-1. **`TinkerbellMachineTemplate.spec.template.spec.tasks`** (or the deprecated
-   `templateInline`/`templateRef`) — set directly in the CAPI manifest.
+1. **`TinkerbellMachineTemplate.spec.template.spec.tasks`** — set directly in the CAPI manifest.
 2. **Hardware annotation `hardware.tinkerbell.org/capt-task-refs`** — comma-separated names of
-   Tasks in the Hardware's namespace, run in order with the default boot options. The
-   deprecated `hardware.tinkerbell.org/capt-template-override` names a `Template` instead; if
-   both are set, the Tasks win and CAPT records a `ConflictingHardwareAnnotations` warning.
-3. **`TinkerbellCluster.spec.tasks`** (or the deprecated `templateInline`/`templateRef`) —
-   applied to all machines that don't match a higher-priority source.
+   Tasks in the Hardware's namespace, run in order with the default boot options.
+3. **`TinkerbellCluster.spec.tasks`** — applied to all machines that don't match a
+   higher-priority source.
+4. For a TinkerbellCluster written through the deprecated `v1beta1` API with a
+   `templateOverrideRef`: the Tasks Tinkerbell translated that `v1alpha1` Template to (see
+   [Tinkerbell v1alpha1 Templates](#tinkerbell-v1alpha1-templates)).
 
-If none of these sources provides Tasks or a template, the machine reconciliation fails with an
-error. A problem with a referenced Task stops the machine before anything is created, with a
+If none of these sources provides Tasks, the machine reconciliation fails with an
+error (`no tasks found`). A problem with a referenced Task stops the machine before anything is created, with a
 warning on the `TinkerbellMachine`: `TaskNotFound` for each Task that does not exist,
 `TaskNotReadable` for one CAPT cannot read (for example outside the namespaces it watches), and
 `TaskManagedByCAPT` for one CAPT created for a machine.
 
-##### From templateInline to tasks
+##### From a template to tasks
 
-`templateInline`, `templateRef` and the template override annotation are deprecated: the API
-server returns a warning when they are set, but they keep working exactly as before (see
-[How CAPT runs the template](#how-capt-runs-the-template)). To move a template to `tasks`,
-make each template task an entry with `taskInline`, and:
+`v1beta2` has no `templateInline` or `templateRef` (they were removed in v0.15, with the
+template override Hardware annotation; see
+[What Changed in v0.15.x](COMPATIBILITY.md#what-changed-in-v015x-tasks-only)). To move a
+Tinkerbell `v1alpha1` template to `tasks`, make each template task an entry with `taskInline`,
+and:
 
 | `v1alpha1` template | `taskInline` |
 |---|---|
@@ -460,7 +457,7 @@ Leave the machine's `spec.bootOptions` where it is and set no `bootOptions` on t
 that keeps today's behaviour, including the BMC check and the ISO URL rewrite. Move it onto the
 first entry as `bootOptions` with `toggleNetboot: true` only when every Hardware has a BMC (or
 the entry sets no `bootMode`), and template any per-machine `isoURL` yourself. With the
-CABPT in-place update extension installed, changing `tasks`, the templates or `bootOptions` of a
+CABPT in-place update extension installed, changing `tasks` or `bootOptions` of a
 running machine does not roll it out: CAPT only reads them when it provisions a machine.
 
 ##### Read the machine's objects from Tasks
@@ -539,9 +536,6 @@ Rules:
   name renders empty or invalid, such as `bootstrap_config_name` on a Machine without a
   bootstrap config, stops the machine with a `ReferenceNotRendered` event, before anything is
   created.
-- **Tasks only:** `references` and `vars` can't be set next to `templateInline` or
-  `templateRef`. When the machine's template comes from a Hardware annotation or the cluster,
-  they are ignored, with a `ReferencesIgnored` event.
 - **External Tinkerbell:** references are not supported (`ReferencesUnsupported`), because
   Tinkerbell would look the objects up in its own cluster. `vars` alone are fine.
 - **Without the Image Factory:** a missing key fails the Workflow's rendering, which CAPT
@@ -590,30 +584,30 @@ Hardware: no Runtime SDK hook fires per Machine when it is provisioned, Cluster 
 is that extensions should not make out-of-band changes, and CABPT remains the only source of
 the values.
 
-##### How CAPT runs the template
+##### Tinkerbell v1alpha1 Templates
 
-This applies to the deprecated `templateInline`, `templateRef` and template override
-annotation only. A `tasks` list always runs natively.
+CAPT's controllers provision from `v1alpha2` Tasks only. A Tinkerbell `v1alpha1` Template can
+still be given through CAPT's deprecated `v1beta1` API version, whose conversion webhook
+translates it when the object is written:
 
-A `v1alpha2` Workflow runs Tasks, not a Template. For each machine CAPT converts the template
-the way Tinkerbell converts a `v1alpha1` Template (see Tinkerbell's
-[v1alpha2 migration guide](https://github.com/tinkerbell-community/tinkerbell/blob/v0.27.0/docs/technical/v1alpha2/MIGRATION.md)):
+- **`templateOverride`** (inline, on a machine, machine template or cluster) becomes `tasks`:
+  one inline Task per template task, with `v1alpha1` template data rewritten to `v1alpha2`.
+  A template converts when its structure does not depend on templating: every `{{ }}` is a
+  single expression inside a string value, there is no `range`, `if`, `with` or `define`
+  around tasks or actions, no `toYaml`/`nindent`, every variable it uses has a `v1alpha2`
+  equivalent (`.device_1`, `index .Hardware.Disks N` (also inside `formatPartition`),
+  `.Hardware.UserData`, `.Hardware.Metadata.Instance.ID`, ...), and every task runs on
+  `{{.device_1}}`. A template that does not convert is rejected when the object is written,
+  with the reason.
+- **`templateOverrideRef`** (on a cluster) names a Template object. Tinkerbell replaces every
+  `v1alpha1` Template by Tasks named `<template>-<task>`, and CAPT runs those. Until Tinkerbell
+  has translated the Template, or when it cannot (the Template's
+  `tinkerbell.org/v1alpha2-translation` annotation says why), machines wait with a
+  `TemplateNotTranslated` warning.
 
-- **Natively**, when the template converts: CAPT creates one `Task` per template task, named
-  `<machine>-<task>`, and a Workflow that runs them. No `Template` is created. A template
-  converts when its structure does not depend on templating: every `{{ }}` is a single
-  expression inside a string value, there is no `range`, `if`, `with` or `define` around
-  tasks or actions, no `toYaml`/`nindent`, and every variable it uses has a `v1alpha2`
-  equivalent (`.device_1`, `index .Hardware.Disks N` (also inside `formatPartition`), `.Hardware.UserData`,
-  `.Hardware.Metadata.Instance.ID`, ...). The template may have several tasks only when the
-  machine has no boot options (CAPT always toggles netboot, so in practice: a single task).
-- **In `v1alpha1` compatibility mode** otherwise: CAPT creates the machine's `Template`, as it
-  did before, and a Workflow that runs it, which Tinkerbell renders exactly as it rendered
-  `v1alpha1` Workflows. CAPT records why on the Workflow (annotation
-  `capt.tinkerbell.org/v1alpha1-compatibility`) and as an event on the `TinkerbellMachine`.
-
-Both modes provision the machine the same way; nothing needs to change in existing templates.
-A machine whose `Template` an earlier CAPT created keeps running it.
+CAPT never creates a `Template`, and no Workflow runs in `v1alpha1` compatibility mode. The
+details are in
+[Compatibility](COMPATIBILITY.md#tinkerbell-v1alpha1-templates-through-v1beta1-only).
 
 ##### Cloud-init integration
 
@@ -644,7 +638,7 @@ Kubeadm bootstrap provider and you can ignore this.
 ##### Boot modes
 
 The machine's `spec.bootOptions.bootMode` field controls how the machine boots into the
-provisioning environment (HookOS), for a template and for `tasks` entries that set no
+provisioning environment (HookOS), for `tasks` entries that set no
 `bootOptions` (entries that do set them follow [Boot options](#boot-options) instead).
 Available modes:
 
@@ -652,20 +646,22 @@ Available modes:
 |---|---|
 | `netboot` | PXE/iPXE network boot (default) |
 | `isoboot` | Boot from an ISO image served by the Tinkerbell stack |
-| `iso` | Deprecated alias for `isoboot`. Use `isoboot` instead. |
-| `customboot` | Custom BMC boot actions |
+| `customboot` | Custom BMC operations (`bootOptions.customboot.preOperations` and `postOperations`) |
 
 **NOTE:** In `spec.bootOptions`, boot modes only take effect when the Hardware has a BMC (see
 [Hardware requirements](#create-hardware-resources-to-make-tinkerbell-hardware-available));
 on Hardware without one CAPT leaves them out.
-When using `iso` or `isoboot`, the `bootOptions.isoURL` field is required. CAPT inserts
+When using `isoboot`, the `bootOptions.isoURL` field is required. CAPT inserts
 the Hardware's `spec.instance.lookupID` (with `:` replaced by `-`) into the ISO URL
-path to enable per-hardware ISO customization. The `customboot` actions keep their `v1alpha1`
-form in the `TinkerbellMachineTemplate`; CAPT converts each to the `v1alpha2` bmc operations
-it sets. Customboot actions whose values are templated (for example a media URL that uses
-`.Hardware.Interfaces`) make a template's Workflow run in compatibility mode, where they are
-rendered with `v1alpha1` Hardware data as before; with `tasks` they are refused
-(`TemplatedCustombootConfig`): set `bootOptions` on the entries instead.
+path to enable per-hardware ISO customization. `customboot` operations have the form they
+have on a `tasks` entry: each sets one of `powerAction`, `bootDevice`, `virtualMediaAction`,
+`networkBootConfig` and `secureBoot`, which CAPT converts to the `v1alpha2` bmc operation
+Tinkerbell runs. A list takes at most 32 operations, as a Tinkerbell Workflow does. A
+`bootDevice` is set for the next boot only unless it is `persistent`, and a `secureBoot`
+operation makes one change: `enabled`, `policy` (`Standard` or `Custom` keys), `resetKeys`
+(every key database, or one named by `database`) or `certificateImport`.
+The `v1beta1` API keeps the `v1alpha1` form (`custombootConfig` with bmc actions, and the `iso`
+alias of `isoboot`), which its conversion webhook translates.
 
 ##### Provisioned annotation
 

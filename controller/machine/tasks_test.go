@@ -24,8 +24,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	. "github.com/onsi/gomega" //nolint:revive // one day we will remove gomega
-	rufiov1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
-	tinkv1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
+	"github.com/tinkerbell/tinkerbell/api/conversion"
 	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	rufiov2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell/bmc"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -104,11 +103,15 @@ func Test_taskSource(t *testing.T) {
 
 	tasks := []infrastructurev1.MachineTask{inlineTask("a")}
 
+	// translated are the Tasks Tinkerbell translated the Template "legacy" to.
+	translated := templateTasks(t, "legacy", wfNamespace, `{{.device_1}}`)
+
 	for _, tt := range []struct {
 		name        string
 		machine     infrastructurev1.TinkerbellMachineConfig
 		annotations map[string]string
 		cluster     infrastructurev1.TinkerbellClusterSpec
+		clusterRef  string
 		wantLen     int
 		wantOrigin  string
 	}{
@@ -120,26 +123,32 @@ func Test_taskSource(t *testing.T) {
 			wantOrigin: sourceMachine,
 		},
 		{
-			name:    "machine templateInline beats cluster tasks",
-			machine: infrastructurev1.TinkerbellMachineConfig{TemplateInline: "t"},
-			cluster: infrastructurev1.TinkerbellClusterSpec{Tasks: tasks},
+			name:        "machine tasks beat the hardware annotation",
+			machine:     infrastructurev1.TinkerbellMachineConfig{Tasks: tasks},
+			annotations: map[string]string{HardwareTaskRefsAnnotation: "shared,other"},
+			wantLen:     1,
+			wantOrigin:  sourceMachine,
 		},
 		{
-			name:    "machine templateRef beats cluster tasks",
-			machine: infrastructurev1.TinkerbellMachineConfig{TemplateRef: &infrastructurev1.ObjectRef{Name: "t"}},
-			cluster: infrastructurev1.TinkerbellClusterSpec{Tasks: tasks},
+			name:       "machine tasks beat the cluster template ref",
+			machine:    infrastructurev1.TinkerbellMachineConfig{Tasks: tasks},
+			clusterRef: "legacy",
+			wantLen:    1,
+			wantOrigin: sourceMachine,
 		},
 		{
-			name:        "hardware task annotation beats cluster templateInline",
+			name:        "hardware task annotation beats cluster tasks",
 			annotations: map[string]string{HardwareTaskRefsAnnotation: "shared"},
-			cluster:     infrastructurev1.TinkerbellClusterSpec{TemplateInline: "t"},
+			cluster:     infrastructurev1.TinkerbellClusterSpec{Tasks: []infrastructurev1.MachineTask{inlineTask("x"), inlineTask("y")}},
 			wantLen:     1,
 			wantOrigin:  sourceHardware,
 		},
 		{
-			name:        "hardware template annotation beats cluster tasks",
-			annotations: map[string]string{HardwareTemplateOverrideAnnotation: "t"},
-			cluster:     infrastructurev1.TinkerbellClusterSpec{Tasks: tasks},
+			name:        "hardware task annotation beats the cluster template ref",
+			annotations: map[string]string{HardwareTaskRefsAnnotation: "shared,other"},
+			clusterRef:  "legacy",
+			wantLen:     2,
+			wantOrigin:  sourceHardware,
 		},
 		{
 			name:       "cluster tasks alone",
@@ -148,30 +157,44 @@ func Test_taskSource(t *testing.T) {
 			wantOrigin: sourceCluster,
 		},
 		{
-			name: "nothing",
+			name:       "cluster tasks beat the cluster template ref",
+			cluster:    infrastructurev1.TinkerbellClusterSpec{Tasks: tasks},
+			clusterRef: "legacy",
+			wantLen:    1,
+			wantOrigin: sourceCluster,
 		},
 		{
-			name: "both hardware annotations: the task annotation wins",
-			annotations: map[string]string{
-				HardwareTaskRefsAnnotation:         "shared,other",
-				HardwareTemplateOverrideAnnotation: "t",
-			},
+			name:       "cluster template ref alone",
+			clusterRef: "legacy",
 			wantLen:    2,
-			wantOrigin: sourceHardware,
+			wantOrigin: sourceClusterTemplate,
+		},
+		{
+			name: "nothing",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			g := NewWithT(t)
 
-			scope := workflowTestScope(g, "")
+			objects := make([]client.Object, 0, len(translated))
+			for i := range translated {
+				objects = append(objects, &translated[i])
+			}
+
+			scope := workflowTestScope(g, objects...)
 			scope.tinkerbellMachine.Spec.TinkerbellMachineConfig = tt.machine
 			scope.tinkerbellCluster.Spec = tt.cluster
+
+			if tt.clusterRef != "" {
+				scope.tinkerbellCluster.Annotations = map[string]string{infrastructurev1.AnnotationTemplateRef: tt.clusterRef}
+			}
 
 			hw := workflowTestHardware(false)
 			hw.Annotations = tt.annotations
 
-			got, origin := scope.taskSource(hw)
+			got, origin, err := scope.taskSource(hw)
+			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(got).To(HaveLen(tt.wantLen))
 			g.Expect(origin).To(Equal(tt.wantOrigin))
 		})
@@ -203,9 +226,9 @@ func Test_taskBootOptions_explicit_are_converted_as_written(t *testing.T) {
 		g := NewWithT(t)
 
 		hw := workflowTestHardware(withBMC)
-		scope := workflowTestScope(g, "")
+		scope := workflowTestScope(g)
 		// The machine's own boot options give way to the entries'.
-		scope.tinkerbellMachine.Spec.BootOptions = infrastructurev1.BootOptions{BootMode: tinkv1.BootModeNetboot}
+		scope.tinkerbellMachine.Spec.BootOptions = infrastructurev1.BootOptions{BootMode: infrastructurev1.BootModeNetboot}
 
 		got, err := scope.taskBootOptions(hw, tasks)
 		g.Expect(err).NotTo(HaveOccurred())
@@ -228,8 +251,8 @@ func Test_taskBootOptions_default_goes_on_the_first_entry(t *testing.T) {
 		g := NewWithT(t)
 
 		hw := workflowTestHardware(withBMC)
-		scope := workflowTestScope(g, "")
-		scope.tinkerbellMachine.Spec.BootOptions = infrastructurev1.BootOptions{BootMode: tinkv1.BootModeNetboot}
+		scope := workflowTestScope(g)
+		scope.tinkerbellMachine.Spec.BootOptions = infrastructurev1.BootOptions{BootMode: infrastructurev1.BootModeNetboot}
 
 		got, err := scope.taskBootOptions(hw, tasks)
 		g.Expect(err).NotTo(HaveOccurred())
@@ -244,9 +267,9 @@ func Test_taskBootOptions_default_iso(t *testing.T) {
 	g := NewWithT(t)
 
 	hw := workflowTestHardware(true)
-	scope := workflowTestScope(g, "")
+	scope := workflowTestScope(g)
 	scope.tinkerbellMachine.Spec.BootOptions = infrastructurev1.BootOptions{
-		BootMode: tinkv1.BootModeISO,
+		BootMode: infrastructurev1.BootModeIsoboot,
 		ISOURL:   "http://smee:7171/iso/hook.iso",
 	}
 
@@ -259,24 +282,42 @@ func Test_taskBootOptions_default_iso(t *testing.T) {
 	}}))
 }
 
-func Test_taskBootOptions_default_refuses_templated_customboot(t *testing.T) {
+func Test_taskBootOptions_default_iso_needs_a_url(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 
 	hw := workflowTestHardware(true)
-	scope := workflowTestScope(g, "")
+	scope := workflowTestScope(g)
+	scope.tinkerbellMachine.Spec.BootOptions = infrastructurev1.BootOptions{BootMode: infrastructurev1.BootModeIsoboot}
+
+	_, err := scope.taskBootOptions(hw, []infrastructurev1.MachineTask{inlineTask("a")})
+	g.Expect(err).To(MatchError(errISOBootURLRequired))
+}
+
+func Test_taskBootOptions_default_customboot(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	hw := workflowTestHardware(true)
+	scope := workflowTestScope(g)
 	scope.tinkerbellMachine.Spec.BootOptions = infrastructurev1.BootOptions{
-		BootMode: tinkv1.BootModeCustomboot,
-		CustombootConfig: tinkv1.CustombootConfig{
-			PreparingActions: []rufiov1.Action{{VirtualMediaAction: &rufiov1.VirtualMediaAction{
-				MediaURL: "http://smee:7171/iso/{{ (index .Hardware.Interfaces 0).DHCP.MAC }}/hook.iso",
-				Kind:     rufiov1.VirtualMediaCD,
+		BootMode: infrastructurev1.BootModeCustomboot,
+		Customboot: &infrastructurev1.TaskCustomboot{
+			PreOperations: []infrastructurev1.BMCOperations{{VirtualMediaAction: &infrastructurev1.BMCVirtualMediaAction{
+				Kind: infrastructurev1.VirtualMediaCD, MediaURL: "http://smee/hook.iso",
 			}}},
 		},
 	}
 
-	_, err := scope.taskBootOptions(hw, []infrastructurev1.MachineTask{inlineTask("a")})
-	g.Expect(errors.Is(err, ErrTemplatedCustombootConfig)).To(BeTrue(), "got %v", err)
+	got, err := scope.taskBootOptions(hw, []infrastructurev1.MachineTask{inlineTask("a")})
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(got).To(Equal([]*tinkv2.Boot{{
+		Method:        tinkv2.BootMethodCustomBoot,
+		NetbootPolicy: tinkv2.NetbootPolicyEnabledDuringTask,
+		CustomBoot: &tinkv2.CustomBoot{PreOperations: []rufiov2.Operation{{VirtualMedia: &rufiov2.VirtualMediaOperation{
+			Kind: rufiov2.VirtualMediaCD, State: rufiov2.VirtualMediaStateInserted, URL: "http://smee/hook.iso",
+		}}}},
+	}}))
 }
 
 // sharedTask is a Task the user manages, which CAPT only references.
@@ -302,7 +343,7 @@ func Test_createWorkflow_runs_inline_tasks(t *testing.T) {
 	g := NewWithT(t)
 
 	hw := workflowTestHardware(false)
-	scope := workflowTestScope(g, "", hw)
+	scope := workflowTestScope(g, hw)
 	scope.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{inlineTask("install")}
 
 	g.Expect(scope.createWorkflow(hw)).To(Succeed())
@@ -314,7 +355,7 @@ func Test_createWorkflow_runs_inline_tasks(t *testing.T) {
 
 	wf := getWorkflow(g, scope)
 	expectOwnedByMachine(g, scope, wf)
-	g.Expect(wf.Annotations).NotTo(HaveKey(AnnotationCompatibilityMode))
+	g.Expect(wf.Annotations).NotTo(HaveKey(conversion.AnnotationTemplate))
 	g.Expect(wf.Spec.Tasks).To(HaveLen(1))
 	g.Expect(wf.Spec.Tasks[0]).To(Equal(tinkv2.WorkflowTask{
 		Name:         "install",
@@ -329,10 +370,6 @@ func Test_createWorkflow_runs_inline_tasks(t *testing.T) {
 	stored := &tinkv2.Hardware{}
 	g.Expect(scope.tinkerbellClient.Get(scope.ctx, client.ObjectKeyFromObject(hw), stored)).To(Succeed())
 	g.Expect(stored.Spec.Agent).To(Equal(&tinkv2.Agent{ID: wfAgent}))
-
-	exists, err := scope.templateExists()
-	g.Expect(err).NotTo(HaveOccurred())
-	g.Expect(exists).To(BeFalse(), "a machine running Tasks gets no v1alpha1 Template")
 }
 
 func Test_createWorkflow_runs_a_mixed_list_in_order(t *testing.T) {
@@ -341,7 +378,7 @@ func Test_createWorkflow_runs_a_mixed_list_in_order(t *testing.T) {
 
 	hw := workflowTestHardware(false)
 	shared := sharedTask("shared", wfNamespace)
-	scope := workflowTestScope(g, "", hw, shared)
+	scope := workflowTestScope(g, hw, shared)
 	scope.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{
 		inlineTask("a"), refTask("shared", "shared"), inlineTask("b"),
 	}
@@ -368,7 +405,7 @@ func Test_createTaskWorkflow_missing_ref_creates_nothing(t *testing.T) {
 	g := NewWithT(t)
 
 	hw := workflowTestHardware(false)
-	scope := workflowTestScope(g, "", hw)
+	scope := workflowTestScope(g, hw)
 	scope.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{inlineTask("a"), refTask("missing", "missing")}
 
 	err := scope.createWorkflow(hw)
@@ -384,31 +421,12 @@ func Test_createTaskWorkflow_conflicting_task(t *testing.T) {
 	g := NewWithT(t)
 
 	hw := workflowTestHardware(false)
-	scope := workflowTestScope(g, "", hw, sharedTask("machine-1-a", wfNamespace))
+	scope := workflowTestScope(g, hw, sharedTask("machine-1-a", wfNamespace))
 	scope.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{inlineTask("a")}
 
 	err := scope.createWorkflow(hw)
 	g.Expect(errors.Is(err, ErrTaskConflict)).To(BeTrue(), "got %v", err)
 	g.Expect(apierrors.IsNotFound(scope.tinkerbellClient.Get(scope.ctx, machineKey(), &tinkv2.Workflow{}))).To(BeTrue())
-}
-
-func Test_createWorkflow_tasks_ignore_a_stale_template(t *testing.T) {
-	t.Parallel()
-	g := NewWithT(t)
-
-	hw := workflowTestHardware(false)
-	stale := &tinkv1.Template{
-		ObjectMeta: metav1.ObjectMeta{Name: wfMachine, Namespace: wfNamespace},
-		Spec:       tinkv1.TemplateSpec{Data: ptr.To(talosTemplate)},
-	}
-	scope := workflowTestScope(g, "", hw, stale)
-	scope.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{inlineTask("a")}
-
-	g.Expect(scope.createWorkflow(hw)).To(Succeed())
-
-	wf := getWorkflow(g, scope)
-	g.Expect(wf.Annotations).NotTo(HaveKey(AnnotationCompatibilityMode))
-	g.Expect(taskRefs(wf)).To(Equal([]tinkv2.SimpleReference{{Name: "machine-1-a"}}))
 }
 
 func Test_createWorkflow_tasks_from_the_cluster_and_annotation(t *testing.T) {
@@ -419,7 +437,7 @@ func Test_createWorkflow_tasks_from_the_cluster_and_annotation(t *testing.T) {
 		g := NewWithT(t)
 
 		hw := workflowTestHardware(false)
-		scope := workflowTestScope(g, "", hw)
+		scope := workflowTestScope(g, hw)
 		scope.tinkerbellCluster.Spec.Tasks = []infrastructurev1.MachineTask{inlineTask("a")}
 
 		g.Expect(scope.createWorkflow(hw)).To(Succeed())
@@ -432,8 +450,8 @@ func Test_createWorkflow_tasks_from_the_cluster_and_annotation(t *testing.T) {
 
 		hw := workflowTestHardware(true)
 		hw.Annotations = map[string]string{HardwareTaskRefsAnnotation: "shared"}
-		scope := workflowTestScope(g, "", hw, sharedTask("shared", wfNamespace))
-		scope.tinkerbellMachine.Spec.BootOptions = infrastructurev1.BootOptions{BootMode: tinkv1.BootModeNetboot}
+		scope := workflowTestScope(g, hw, sharedTask("shared", wfNamespace))
+		scope.tinkerbellMachine.Spec.BootOptions = infrastructurev1.BootOptions{BootMode: infrastructurev1.BootModeNetboot}
 
 		g.Expect(scope.createWorkflow(hw)).To(Succeed())
 
@@ -448,7 +466,7 @@ func Test_createTaskWorkflow_uses_the_tinkerbell_client(t *testing.T) {
 	g := NewWithT(t)
 
 	hw := workflowTestHardware(false)
-	scope := workflowTestScope(g, "")
+	scope := workflowTestScope(g)
 	scope.tinkerbellClient = newHardwareTestClient(g, hw, sharedTask("shared", wfNamespace))
 	scope.externalTinkerbell = true
 	scope.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{inlineTask("a"), refTask("shared", "shared")}
@@ -476,7 +494,7 @@ func Test_reconcile_reports_a_workflow_that_does_not_render(t *testing.T) {
 		Reason:  tinkv2.ReasonRenderFailed,
 		Message: "boom",
 	}}
-	scope := workflowTestScope(g, "", hw, wf)
+	scope := workflowTestScope(g, hw, wf)
 
 	err := scope.reconcile(hw)
 	g.Expect(errors.Is(err, errWorkflowNotRendered)).To(BeTrue(), "got %v", err)
@@ -526,11 +544,12 @@ func Test_task_source_problems_are_recorded_on_the_machine(t *testing.T) {
 	}
 
 	for _, tt := range []struct {
-		name    string
-		bmc     bool
-		objects []client.Object
-		setup   func(*machineReconcileScope, *tinkv2.Hardware)
-		want    string
+		name       string
+		bmc        bool
+		clusterRef string
+		objects    []client.Object
+		setup      func(*machineReconcileScope, *tinkv2.Hardware)
+		want       string
 	}{
 		{
 			name:  "missing reference",
@@ -549,7 +568,7 @@ func Test_task_source_problems_are_recorded_on_the_machine(t *testing.T) {
 			name: "machine boot options ignored",
 			bmc:  true,
 			setup: func(s *machineReconcileScope, _ *tinkv2.Hardware) {
-				s.tinkerbellMachine.Spec.BootOptions = infrastructurev1.BootOptions{BootMode: tinkv1.BootModeNetboot}
+				s.tinkerbellMachine.Spec.BootOptions = infrastructurev1.BootOptions{BootMode: infrastructurev1.BootModeNetboot}
 				s.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{inlineTask("a")}
 				s.tinkerbellMachine.Spec.Tasks[0].BootOptions = &infrastructurev1.TaskBootOptions{ToggleNetboot: true}
 			},
@@ -564,37 +583,10 @@ func Test_task_source_problems_are_recorded_on_the_machine(t *testing.T) {
 			want: "Warning BootModeWithoutBMC",
 		},
 		{
-			name: "templated customboot",
-			bmc:  true,
-			setup: func(s *machineReconcileScope, _ *tinkv2.Hardware) {
-				s.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{inlineTask("a")}
-				s.tinkerbellMachine.Spec.BootOptions = infrastructurev1.BootOptions{
-					BootMode: tinkv1.BootModeCustomboot,
-					CustombootConfig: tinkv1.CustombootConfig{PreparingActions: []rufiov1.Action{{VirtualMediaAction: &rufiov1.VirtualMediaAction{
-						MediaURL: "http://smee/{{ .Hardware.Disks }}.iso", Kind: rufiov1.VirtualMediaCD,
-					}}}},
-				}
-			},
-			want: "Warning TemplatedCustombootConfig",
-		},
-		{
-			name:    "both hardware annotations",
-			objects: []client.Object{sharedTask("shared", wfNamespace)},
-			setup: func(_ *machineReconcileScope, hw *tinkv2.Hardware) {
-				hw.Annotations = map[string]string{HardwareTaskRefsAnnotation: "shared", HardwareTemplateOverrideAnnotation: "t"}
-			},
-			want: "Warning ConflictingHardwareAnnotations",
-		},
-		{
-			name: "deprecated template annotation",
-			objects: []client.Object{&tinkv1.Template{
-				ObjectMeta: metav1.ObjectMeta{Name: "t", Namespace: wfNamespace},
-				Spec:       tinkv1.TemplateSpec{Data: ptr.To(talosTemplate)},
-			}},
-			setup: func(_ *machineReconcileScope, hw *tinkv2.Hardware) {
-				hw.Annotations = map[string]string{HardwareTemplateOverrideAnnotation: "t"}
-			},
-			want: "Normal DeprecatedTemplateSource",
+			name:       "cluster template without tasks",
+			clusterRef: "legacy",
+			setup:      func(*machineReconcileScope, *tinkv2.Hardware) {},
+			want:       "Warning TemplateNotTranslated",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -602,7 +594,11 @@ func Test_task_source_problems_are_recorded_on_the_machine(t *testing.T) {
 			g := NewWithT(t)
 
 			hw := workflowTestHardware(tt.bmc)
-			scope := workflowTestScope(g, "", append(tt.objects, hw)...)
+			scope := workflowTestScope(g, append(tt.objects, hw)...)
+			if tt.clusterRef != "" {
+				scope.tinkerbellCluster.Annotations = map[string]string{infrastructurev1.AnnotationTemplateRef: tt.clusterRef}
+			}
+
 			tt.setup(scope, hw)
 			// The setup may change the Hardware, which createWorkflow reads back when it patches it.
 			g.Expect(scope.tinkerbellClient.Update(scope.ctx, hw)).To(Succeed())
@@ -620,7 +616,7 @@ func Test_reconcile_records_a_workflow_that_does_not_render(t *testing.T) {
 	hw := workflowTestHardware(false)
 	wf := &tinkv2.Workflow{ObjectMeta: metav1.ObjectMeta{Name: wfMachine, Namespace: wfNamespace}}
 	wf.Status.Conditions = []metav1.Condition{{Type: tinkv2.TemplateRenderedSuccess, Status: metav1.ConditionFalse, Reason: tinkv2.ReasonRenderFailed, Message: "boom"}}
-	scope := workflowTestScope(g, "", hw, wf)
+	scope := workflowTestScope(g, hw, wf)
 
 	g.Expect(scope.reconcile(hw)).NotTo(Succeed())
 	g.Expect(recordedEvents(scope)).To(ContainElement(SatisfyAll(HavePrefix("Warning WorkflowNotRendered"), ContainSubstring("boom"))))
@@ -631,7 +627,7 @@ func Test_createTaskWorkflow_records_a_task_it_cannot_read(t *testing.T) {
 	g := NewWithT(t)
 
 	hw := workflowTestHardware(false)
-	scope := workflowTestScope(g, "", hw)
+	scope := workflowTestScope(g, hw)
 	scope.tinkerbellClient = fake.NewClientBuilder().WithScheme(hardwareTestScheme(g)).WithObjects(hw).
 		WithInterceptorFuncs(interceptor.Funcs{
 			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
@@ -654,7 +650,7 @@ func Test_createTaskWorkflow_reports_every_missing_ref(t *testing.T) {
 	g := NewWithT(t)
 
 	hw := workflowTestHardware(false)
-	scope := workflowTestScope(g, "", hw)
+	scope := workflowTestScope(g, hw)
 	scope.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{
 		refTask("first", "missing-a"), inlineTask("x"), refTask("second", "missing-b"),
 	}
@@ -689,7 +685,7 @@ func Test_createTaskWorkflow_refuses_a_reference_to_a_machine_task(t *testing.T)
 			managed.Labels = map[string]string{LabelMachineName: owner, LabelMachineNamespace: wfNamespace}
 
 			hw := workflowTestHardware(false)
-			scope := workflowTestScope(g, "", hw, managed)
+			scope := workflowTestScope(g, hw, managed)
 			scope.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{inlineTask("a"), refTask("old", managed.Name)}
 
 			err := scope.createWorkflow(hw)
@@ -710,7 +706,7 @@ func Test_createTaskWorkflow_needs_storage_devices(t *testing.T) {
 
 	hw := workflowTestHardware(false)
 	hw.Spec.StorageDevices = nil
-	scope := workflowTestScope(g, "", hw)
+	scope := workflowTestScope(g, hw)
 	scope.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{inlineTask("a")}
 
 	g.Expect(scope.createWorkflow(hw)).To(MatchError(ErrHardwareMissingDiskConfiguration))

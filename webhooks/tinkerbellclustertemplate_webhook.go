@@ -68,16 +68,15 @@ func (w *TinkerbellClusterTemplate) ValidateUpdate(
 }
 
 // validateClusterTemplateSource checks what the machines of clusters stamped from tct provision
-// from by default, and warns about deprecated template fields.
+// from by default.
 func validateClusterTemplateSource(tct *infrastructurev1.TinkerbellClusterTemplate) (admission.Warnings, error) {
 	path := field.NewPath("spec", "template", "spec")
 	spec := tct.Spec.Template.Spec
 
-	errs := validateSource(path, spec.Tasks, spec.TemplateInline, spec.TemplateRef)
+	errs := validateSource(path, spec.Tasks)
 	errs = append(errs, validateNodeLabelSync(path.Child("nodeLabelSync"), spec.NodeLabelSync)...)
 
-	return deprecationWarnings(path, spec.TemplateInline, spec.TemplateRef),
-		aggregateObjErrors(tct.GroupVersionKind().GroupKind(), tct.Name, errs)
+	return nil, aggregateObjErrors(tct.GroupVersionKind().GroupKind(), tct.Name, errs)
 }
 
 // ValidateDelete implements admission.Validator.

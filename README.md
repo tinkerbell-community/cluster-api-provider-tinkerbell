@@ -24,9 +24,9 @@ See the [Quick Start](docs/QUICK-START.md).
 ## Tinkerbell
 
 CAPT requires Tinkerbell from [tinkerbell-community](https://github.com/tinkerbell-community/tinkerbell)
-v0.27.0 or later: it reads and writes Hardware, Workflows, Tasks and bmc Jobs as `v1alpha2`.
-A machine's template runs natively as `v1alpha2` Tasks when it converts, and otherwise as a
-`v1alpha1` Template in Tinkerbell's compatibility mode. See
+with `v1alpha2`: it reads and writes Hardware, Workflows, Tasks and bmc Jobs as `v1alpha2`, and
+provisions machines from `v1alpha2` Tasks only. A Tinkerbell `v1alpha1` Template is accepted
+through CAPT's deprecated `v1beta1` API version, whose conversion webhook turns it into Tasks. See
 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md#tinkerbell).
 
 ## IPAM

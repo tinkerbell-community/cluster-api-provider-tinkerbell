@@ -179,8 +179,8 @@ github.com/stretchr/testify v1.8.0/go.mod h1:yNjHg4UonilssWZ8iaSj1OCr/vHnekPRkoO
 github.com/stretchr/testify v1.8.1/go.mod h1:w2LPCIKwWwSfY2zedu0+kehJoqGctiVI29o6fzry7u4=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
-github.com/tinkerbell-community/tinkerbell/api v0.29.0 h1:BNOLR1Z2zIDKo2x1ETr2XXPK5wIpTcdGWh6pWLaef7w=
-github.com/tinkerbell-community/tinkerbell/api v0.29.0/go.mod h1:Mg92ZCnOzO1xSW4Nj+JlVNf3tMfoQ9TAF05LWjQ7ImE=
+github.com/tinkerbell-community/tinkerbell/api v0.30.0-alpha.1 h1:0UYepNbkIDGSaTx48SqDtYqxVcGYLQlmTJX9QCYsF1M=
+github.com/tinkerbell-community/tinkerbell/api v0.30.0-alpha.1/go.mod h1:79A2fYGZ2ufi24zZDXb1Xqhl0QjuP4nw6bvWEfNiQRE=
 github.com/x448/float16 v0.8.4 h1:qLwI1I70+NjRFUR3zs1JPUCgaCXSh3SW62uAKT1mSBM=
 github.com/x448/float16 v0.8.4/go.mod h1:14CWIYCyZA/cWjXOioeEpHeN/83MdbZDRQHoFcYsOfg=
 go.opentelemetry.io/auto/sdk v1.2.1 h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=

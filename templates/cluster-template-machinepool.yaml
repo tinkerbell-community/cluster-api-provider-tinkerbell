@@ -76,7 +76,7 @@ spec:
   # Machines need Tinkerbell v1alpha2 Tasks to be provisioned. Set tasks here for every
   # machine in the cluster, or on a TinkerbellMachineTemplate: an ordered list whose entries
   # each define a Task inline (taskInline) or reference one (taskRef), with optional
-  # bootOptions. templateInline and templateRef still work but are deprecated.
+  # bootOptions.
   # See docs/QUICK-START.md for an example and the resolution order.
 ---
 apiVersion: cluster.x-k8s.io/v1beta2

@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
-	"github.com/tinkerbell/tinkerbell/api/conversion"
 	tinkv1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
 	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	rufiov2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell/bmc"
@@ -248,9 +247,9 @@ func TestInPlaceRecovery_ClearsMarkerWhenUpdateFinishes(t *testing.T) {
 }
 
 // Hardware created through v1alpha1 names its BMC with a bmcRef to a bmc Machine, which only the
-// conversion annotation still holds. Rufio resolves it from the Hardware, so it is power cycled
-// like Hardware with its own connection.
-func TestInPlaceRecovery_PowerCyclesHardwareWithAV1Alpha1BMCRef(t *testing.T) {
+// conversion annotation still holds. Tinkerbell moves that Machine into the Hardware's spec.bmc,
+// so until it has, there is no BMC CAPT knows of to power cycle.
+func TestInPlaceRecovery_DoesNotPowerCycleHardwareWithOnlyAV1Alpha1BMCRef(t *testing.T) {
 	t.Parallel()
 
 	scope, _ := newRecoveryScope(t, true, time.Hour, false)
@@ -263,7 +262,7 @@ func TestInPlaceRecovery_PowerCyclesHardwareWithAV1Alpha1BMCRef(t *testing.T) {
 		},
 	}
 	hw := &tinkv2.Hardware{}
-	if err := conversion.HardwareToV1Alpha2(v1, hw); err != nil {
+	if err := v1.ConvertTo(hw); err != nil {
 		t.Fatal(err)
 	}
 
@@ -271,13 +270,8 @@ func TestInPlaceRecovery_PowerCyclesHardwareWithAV1Alpha1BMCRef(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	job := getRecoveryJob(t, scope)
-	if job == nil {
-		t.Fatal("expected a power cycle job for Hardware whose BMC is a v1alpha1 bmc Machine")
-	}
-
-	if diff := cmp.Diff(&rufiov2.SimpleReference{Name: "hw-1"}, job.Spec.HardwareRef); diff != "" {
-		t.Errorf("the Job must reference the Hardware (-want +got):\n%s", diff)
+	if job := getRecoveryJob(t, scope); job != nil {
+		t.Fatal("created a power cycle job for Hardware whose BMC is only a v1alpha1 bmc Machine")
 	}
 }
 

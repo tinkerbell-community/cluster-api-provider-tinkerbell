@@ -187,7 +187,7 @@ func (scope *machineReconcileScope) startDeprovision(hw *tinkv2.Hardware, d *inf
 
 	switch {
 	case errors.Is(err, ErrHardwareMissingDiskConfiguration), errors.Is(err, ErrTaskNotFound), errors.Is(err, ErrTaskConflict),
-		errors.Is(err, ErrTaskManagedByCAPT), errors.Is(err, ErrTemplatedCustombootConfig):
+		errors.Is(err, ErrTaskManagedByCAPT), errors.Is(err, ErrBMCOperationNotConvertible):
 		return scope.failDeprovision(hw, nil, fmt.Sprintf("the deprovision Workflow cannot be created: %v", err))
 	case err != nil:
 		return false, fmt.Errorf("creating the deprovision Workflow: %w", err)

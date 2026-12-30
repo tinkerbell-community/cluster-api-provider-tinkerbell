@@ -19,31 +19,19 @@ package webhooks
 import (
 	"fmt"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	infrastructurev1 "github.com/tinkerbell/cluster-api-provider-tinkerbell/api/v1beta2"
 )
 
-// validateSource checks what a machine or cluster spec at path provisions from: at most one of
-// tasks, templateInline and templateRef, and tasks whose entries each set exactly one of taskRef
-// and taskInline under a unique name, with no references in an inline Task. The CRD's CEL rules
-// say the same; the webhook also sees a v1beta1 write whose conversion restores stashed tasks
-// next to a template field.
-func validateSource(path *field.Path, tasks []infrastructurev1.MachineTask, templateInline string, templateRef *infrastructurev1.ObjectRef) field.ErrorList {
+// validateSource checks what a machine or cluster spec at path provisions from: tasks whose
+// entries each set exactly one of taskRef and taskInline under a unique name, with no references
+// in an inline Task. The CRD's CEL rules say the same; the webhook also sees a v1beta1 write,
+// whose tasks the conversion makes from a Tinkerbell v1alpha1 Template.
+func validateSource(path *field.Path, tasks []infrastructurev1.MachineTask) field.ErrorList {
 	var errs field.ErrorList
-
-	sources := 0
-
-	for _, set := range []bool{len(tasks) > 0, templateInline != "", templateRef != nil} {
-		if set {
-			sources++
-		}
-	}
-
-	if sources > 1 {
-		errs = append(errs, field.Forbidden(path.Child("tasks"), "at most one of tasks, templateInline and templateRef may be set"))
-	}
 
 	seen := make(map[string]bool, len(tasks))
 
@@ -60,6 +48,43 @@ func validateSource(path *field.Path, tasks []infrastructurev1.MachineTask, temp
 	}
 
 	return errs
+}
+
+// validateTranslation rejects the write that leaves obj, written through v1beta1, with a
+// Tinkerbell v1alpha1 Template that has no v1alpha2 form: the conversion gave it no tasks and
+// recorded why in infrastructurev1.AnnotationNotTranslated. was is what notTranslated says of
+// the object before an update, "" on create. An object that was already so is let through: it is
+// stored, and refusing its writes would also refuse the ones that remove a finalizer.
+func validateTranslation(path *field.Path, obj metav1.Object, was string) field.ErrorList {
+	reason := notTranslated(obj)
+	if reason == "" || reason == was {
+		return nil
+	}
+
+	return field.ErrorList{field.Forbidden(path.Child("templateOverride"),
+		reason+"; write the object through v1beta2 with tasks")}
+}
+
+// notTranslated returns why the Tinkerbell v1alpha1 Template of obj, written through v1beta1,
+// was not translated to tasks, or "".
+func notTranslated(obj metav1.Object) string {
+	return obj.GetAnnotations()[infrastructurev1.AnnotationNotTranslated]
+}
+
+// translationWarnings warns about what a v1beta1 write of obj leaves to be done by hand.
+func translationWarnings(obj metav1.Object) admission.Warnings {
+	var warnings admission.Warnings
+
+	if reason := notTranslated(obj); reason != "" {
+		warnings = append(warnings, reason+"; machines get no tasks from it until it is written through v1beta2 with tasks")
+	}
+
+	if ref := obj.GetAnnotations()[infrastructurev1.AnnotationTemplateRef]; ref != "" {
+		warnings = append(warnings, fmt.Sprintf("templateOverrideRef is deprecated: machines run the Tasks Tinkerbell translated "+
+			"Template %q to; name those Tasks in spec.tasks through v1beta2", ref))
+	}
+
+	return warnings
 }
 
 // validateTask checks one tasks entry at path: exactly one of taskRef and taskInline, a named
@@ -98,21 +123,4 @@ func validateDeprovision(path *field.Path, deprovision *infrastructurev1.Deprovi
 	}
 
 	return errs
-}
-
-// deprecationWarnings warns about the deprecated template fields set in the spec at path.
-func deprecationWarnings(path *field.Path, templateInline string, templateRef *infrastructurev1.ObjectRef) admission.Warnings {
-	var warnings admission.Warnings
-
-	replacement := path.Child("tasks").String()
-
-	if templateInline != "" {
-		warnings = append(warnings, fmt.Sprintf("%s is deprecated; use %s", path.Child("templateInline"), replacement))
-	}
-
-	if templateRef != nil {
-		warnings = append(warnings, fmt.Sprintf("%s is deprecated; use %s", path.Child("templateRef"), replacement))
-	}
-
-	return warnings
 }

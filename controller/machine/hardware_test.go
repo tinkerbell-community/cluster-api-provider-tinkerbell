@@ -352,7 +352,7 @@ func Test_hasBMC(t *testing.T) {
 
 	fromV1Alpha1 := func(spec tinkv1.HardwareSpec) *tinkv2.Hardware {
 		hw := &tinkv2.Hardware{}
-		if err := conversion.HardwareToV1Alpha2(&tinkv1.Hardware{Spec: spec}, hw); err != nil {
+		if err := (&tinkv1.Hardware{Spec: spec}).ConvertTo(hw); err != nil {
 			t.Fatal(err)
 		}
 
@@ -372,9 +372,9 @@ func Test_hasBMC(t *testing.T) {
 		"a_bmc_without_a_connection": {
 			hw: &tinkv2.Hardware{Spec: tinkv2.HardwareSpec{BMC: &tinkv2.HardwareBMC{Jobs: &tinkv2.BMCJobs{Disabled: ptr.To(true)}}}},
 		},
-		"a_v1alpha1_bmc_ref": {
-			hw:   fromV1Alpha1(tinkv1.HardwareSpec{BMCRef: &corev1.TypedLocalObjectReference{Kind: "Machine", Name: "bmc-1"}}),
-			want: true,
+		// Tinkerbell moves a bmc Machine into the Hardware's spec.bmc; a bmcRef alone is no BMC.
+		"a_v1alpha1_bmc_ref_alone_is_not_a_bmc": {
+			hw: fromV1Alpha1(tinkv1.HardwareSpec{BMCRef: &corev1.TypedLocalObjectReference{Kind: "Machine", Name: "bmc-1"}}),
 		},
 		"v1alpha1_hardware_without_a_bmc_ref": {
 			hw: fromV1Alpha1(tinkv1.HardwareSpec{AgentID: "agent"}),
@@ -421,7 +421,7 @@ func Test_hardware_created_through_v1alpha1_keeps_its_v1alpha1_data(t *testing.T
 		},
 	}
 	stored := &tinkv2.Hardware{}
-	g.Expect(conversion.HardwareToV1Alpha2(v1, stored)).To(Succeed())
+	g.Expect(v1.ConvertTo(stored)).To(Succeed())
 	stash := stored.Annotations[conversion.AnnotationV1Alpha1]
 	g.Expect(stash).NotTo(BeEmpty())
 
@@ -445,7 +445,7 @@ func Test_hardware_created_through_v1alpha1_keeps_its_v1alpha1_data(t *testing.T
 		"CAPT must not touch the conversion annotation")
 
 	view := &tinkv1.Hardware{}
-	g.Expect(conversion.HardwareToV1Alpha1(provisioned, view)).To(Succeed())
+	g.Expect(view.ConvertFrom(provisioned)).To(Succeed())
 	expectV1Alpha1Only(g, view, v1)
 	g.Expect(view.Spec.UserData).To(Equal(ptr.To("#cloud-config")))
 	g.Expect(view.Spec.Interfaces[0].DHCP.IP).To(Equal(&tinkv1.IP{Address: "10.1.40.32", Netmask: "255.255.255.0", Gateway: "10.1.40.1", Family: 4}),
@@ -461,7 +461,7 @@ func Test_hardware_created_through_v1alpha1_keeps_its_v1alpha1_data(t *testing.T
 	g.Expect(released.Annotations).NotTo(HaveKey(HardwareProvisionedAnnotation))
 
 	view = &tinkv1.Hardware{}
-	g.Expect(conversion.HardwareToV1Alpha1(released, view)).To(Succeed())
+	g.Expect(view.ConvertFrom(released)).To(Succeed())
 	expectV1Alpha1Only(g, view, v1)
 	g.Expect(view.Spec.UserData).To(BeNil())
 	g.Expect(view.Spec.Interfaces[0].DHCP.IP).To(BeNil())

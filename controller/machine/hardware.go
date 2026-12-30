@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/tinkerbell/tinkerbell/api/conversion"
-	tinkv1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
 	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -43,13 +42,9 @@ const (
 	// annotationTrue is the value of an annotation that is set to say yes.
 	annotationTrue = "true"
 
-	// HardwareTemplateOverrideAnnotation can be used to override the default Template used for provisioning.
-	// It is deprecated; use HardwareTaskRefsAnnotation.
-	HardwareTemplateOverrideAnnotation = "hardware.tinkerbell.org/capt-template-override"
-
 	// HardwareTaskRefsAnnotation names the Tasks, comma separated and in the Hardware's
 	// namespace, run in order to provision the machine that selects this Hardware. It
-	// overrides the cluster's tasks or template, and is overridden by the machine's own.
+	// overrides the cluster's tasks, and is overridden by the machine's own.
 	HardwareTaskRefsAnnotation = "hardware.tinkerbell.org/capt-task-refs"
 
 	// HardwareDisabledAnnotation is Tinkerbell's maintenance marker. Hardware carrying it is never
@@ -155,12 +150,12 @@ func primaryInterface(hw *tinkv2.Hardware) (tinkv2.MAC, error) {
 // v1alpha1PrimaryInterface returns the key of the network interface that is the first interface
 // with a MAC in hw's v1alpha1 form, when hw was created through v1alpha1.
 func v1alpha1PrimaryInterface(hw *tinkv2.Hardware) (tinkv2.MAC, bool) {
-	if _, ok := hw.Annotations[conversion.AnnotationV1Alpha1]; !ok {
+	if !conversion.CreatedThroughV1Alpha1(hw) {
 		return "", false
 	}
 
-	v1 := &tinkv1.Hardware{}
-	if err := conversion.HardwareToV1Alpha1(hw, v1); err != nil {
+	v1, err := conversion.V1Alpha1View(hw)
+	if err != nil {
 		return "", false
 	}
 

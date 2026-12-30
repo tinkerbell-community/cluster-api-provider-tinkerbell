@@ -47,24 +47,25 @@ func (w *TinkerbellCluster) SetupWebhookWithManager(mgr ctrl.Manager) error {
 
 // ValidateCreate implements admission.Validator.
 func (w *TinkerbellCluster) ValidateCreate(_ context.Context, obj *infrastructurev1.TinkerbellCluster) (admission.Warnings, error) {
-	return validateClusterSource(obj)
+	return validateClusterSource(obj, "")
 }
 
 // ValidateUpdate implements admission.Validator.
-func (w *TinkerbellCluster) ValidateUpdate(_ context.Context, _, newTC *infrastructurev1.TinkerbellCluster) (admission.Warnings, error) {
-	return validateClusterSource(newTC)
+func (w *TinkerbellCluster) ValidateUpdate(_ context.Context, oldTC, newTC *infrastructurev1.TinkerbellCluster) (admission.Warnings, error) {
+	return validateClusterSource(newTC, notTranslated(oldTC))
 }
 
 // validateClusterSource checks what the cluster's machines provision from by default, and warns
-// about deprecated template fields.
-func validateClusterSource(tc *infrastructurev1.TinkerbellCluster) (admission.Warnings, error) {
+// about what a write through v1beta1 leaves to be done. was is what notTranslated says of the
+// cluster before an update.
+func validateClusterSource(tc *infrastructurev1.TinkerbellCluster, was string) (admission.Warnings, error) {
 	path := field.NewPath("spec")
 
-	errs := validateSource(path, tc.Spec.Tasks, tc.Spec.TemplateInline, tc.Spec.TemplateRef)
+	errs := validateSource(path, tc.Spec.Tasks)
+	errs = append(errs, validateTranslation(path, tc, was)...)
 	errs = append(errs, validateNodeLabelSync(path.Child("nodeLabelSync"), tc.Spec.NodeLabelSync)...)
 
-	return deprecationWarnings(path, tc.Spec.TemplateInline, tc.Spec.TemplateRef),
-		aggregateObjErrors(tc.GroupVersionKind().GroupKind(), tc.Name, errs)
+	return translationWarnings(tc), aggregateObjErrors(tc.GroupVersionKind().GroupKind(), tc.Name, errs)
 }
 
 // ValidateDelete implements admission.Validator.

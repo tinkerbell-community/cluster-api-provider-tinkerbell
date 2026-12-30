@@ -6,7 +6,6 @@ import (
 
 	"github.com/go-logr/logr"
 	. "github.com/onsi/gomega" //nolint:revive // one day we will remove gomega
-	"github.com/tinkerbell/tinkerbell/api/conversion"
 	tinkv1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
 	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	corev1 "k8s.io/api/core/v1"
@@ -424,7 +423,7 @@ func Test_primaryInterfaceMAC(t *testing.T) {
 			},
 		}
 		hw := &tinkv2.Hardware{}
-		g.Expect(conversion.HardwareToV1Alpha2(v1, hw)).To(Succeed())
+		g.Expect(v1.ConvertTo(hw)).To(Succeed())
 
 		mac, err := primaryInterfaceMAC(hw)
 		g.Expect(err).NotTo(HaveOccurred())

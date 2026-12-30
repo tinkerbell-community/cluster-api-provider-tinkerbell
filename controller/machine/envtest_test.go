@@ -9,7 +9,6 @@ import (
 	"github.com/go-logr/logr"
 	. "github.com/onsi/gomega" //nolint:revive // one day we will remove gomega
 	"github.com/tinkerbell/tinkerbell/api/conversion"
-	rufiov1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/bmc"
 	tinkv1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
 	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	rufiov2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell/bmc"
@@ -35,7 +34,6 @@ func v1alpha2CRDs(g Gomega, dir string) []*apiextensionsv1.CustomResourceDefinit
 		"tinkerbell.org_hardware.yaml",
 		"tinkerbell.org_workflows.yaml",
 		"tinkerbell.org_tasks.yaml",
-		"tinkerbell.org_templates.yaml",
 		"bmc.tinkerbell.org_jobs.yaml",
 	}
 	crds := make([]*apiextensionsv1.CustomResourceDefinition, 0, len(files))
@@ -101,9 +99,9 @@ func TestTinkerbellCRDs(t *testing.T) {
 	// Each test works in a namespace of its own, so they run in parallel against the one API server.
 	for name, test := range map[string]func(*testing.T, client.Client, string){
 		"native":     testNativeWorkflowCRDs,
-		"compat":     testCompatibilityWorkflowCRDs,
-		"isoboot":    testBootOptionsCRDs(infrastructurev1.BootOptions{BootMode: tinkv1.BootModeIsoboot, ISOURL: "http://smee:7171/iso/hook.iso"}),
+		"isoboot":    testBootOptionsCRDs(infrastructurev1.BootOptions{BootMode: infrastructurev1.BootModeIsoboot, ISOURL: "http://smee:7171/iso/hook.iso"}),
 		"customboot": testBootOptionsCRDs(customboot()),
+		"secureboot": testSecureBootCRDs,
 		"bmc":        testBMCJobCRDs,
 		"tasks":      testTaskWorkflowCRDs,
 		"hardware":   testHardwareWritesCRDs,
@@ -119,25 +117,25 @@ func TestTinkerbellCRDs(t *testing.T) {
 
 // customboot returns customboot options that reach the Workflow as BMC operations.
 func customboot() infrastructurev1.BootOptions {
-	return infrastructurev1.BootOptions{BootMode: tinkv1.BootModeCustomboot, CustombootConfig: tinkv1.CustombootConfig{
-		PreparingActions: []rufiov1.Action{
-			{PowerAction: ptr.To(rufiov1.PowerHardOff)},
-			{VirtualMediaAction: &rufiov1.VirtualMediaAction{MediaURL: "http://smee:7171/iso/hook.iso", Kind: rufiov1.VirtualMediaCD}},
-			{PowerAction: ptr.To(rufiov1.PowerOn)},
+	off, on := infrastructurev1.PowerActionHardOff, infrastructurev1.PowerActionOn
+
+	return infrastructurev1.BootOptions{BootMode: infrastructurev1.BootModeCustomboot, Customboot: &infrastructurev1.TaskCustomboot{
+		PreOperations: []infrastructurev1.BMCOperations{
+			{PowerAction: &off},
+			{VirtualMediaAction: &infrastructurev1.BMCVirtualMediaAction{MediaURL: "http://smee:7171/iso/hook.iso", Kind: infrastructurev1.VirtualMediaCD}},
+			{PowerAction: &on},
 		},
-		PostActions: []rufiov1.Action{{PowerAction: ptr.To(rufiov1.PowerHardOff)}},
+		PostOperations: []infrastructurev1.BMCOperations{{PowerAction: &off}},
 	}}
 }
 
 // envtestScope is a scope whose Tinkerbell client is the envtest API server and whose
 // management cluster is a fake client holding the management objects.
-func envtestScope(g Gomega, tinkerbell client.Client, namespace, data string, management ...client.Object) *machineReconcileScope {
+func envtestScope(g Gomega, tinkerbell client.Client, namespace string, management ...client.Object) *machineReconcileScope {
 	machine := &infrastructurev1.TinkerbellMachine{
 		ObjectMeta: metav1.ObjectMeta{Name: wfMachine, Namespace: namespace, UID: "machine-1-uid"},
 		Status:     infrastructurev1.TinkerbellMachineStatus{TargetNamespace: namespace},
 	}
-	machine.Spec.TemplateInline = data
-
 	cl := newHardwareTestClient(g, append(management, machine)...)
 
 	return &machineReconcileScope{
@@ -166,14 +164,14 @@ func testNativeWorkflowCRDs(t *testing.T, tinkerbell client.Client, namespace st
 	g := NewWithT(t)
 
 	hw := envtestHardware(g, tinkerbell, namespace)
-	scope := envtestScope(g, tinkerbell, namespace, talosTemplate)
+	scope := envtestScope(g, tinkerbell, namespace)
+	scope.tinkerbellMachine.Spec.Tasks = talosTasks()
 
 	g.Expect(scope.createWorkflow(hw)).To(Succeed(), "the API server must accept the Tasks and the Workflow")
 
 	wf := &tinkv2.Workflow{}
 	g.Expect(tinkerbell.Get(scope.ctx, client.ObjectKey{Name: wfMachine, Namespace: namespace}, wf)).To(Succeed())
 	g.Expect(wf.Spec.Tasks).To(HaveLen(1))
-	g.Expect(wf.Annotations).NotTo(HaveKey(AnnotationCompatibilityMode))
 
 	task := &tinkv2.Task{}
 	g.Expect(tinkerbell.Get(scope.ctx, client.ObjectKey{Name: wf.Spec.Tasks[0].TaskRef.Name, Namespace: namespace}, task)).To(Succeed())
@@ -206,7 +204,7 @@ func testTaskWorkflowCRDs(t *testing.T, tinkerbell client.Client, namespace stri
 		Customboot: &infrastructurev1.TaskCustomboot{PostOperations: []infrastructurev1.BMCOperations{{PowerAction: &off}}},
 	}
 
-	scope := envtestScope(g, tinkerbell, namespace, "")
+	scope := envtestScope(g, tinkerbell, namespace)
 	scope.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{inlineTask("a"), refTask("shared", "shared")}
 	scope.tinkerbellMachine.Spec.Tasks[0].BootOptions = install
 	scope.tinkerbellMachine.Spec.Tasks[1].BootOptions = finish
@@ -230,32 +228,15 @@ func testTaskWorkflowCRDs(t *testing.T, tinkerbell client.Client, namespace stri
 	g.Expect(tasks.Items).To(HaveLen(1), "the referenced Task stays")
 }
 
-func testCompatibilityWorkflowCRDs(t *testing.T, tinkerbell client.Client, namespace string) {
-	t.Helper()
-	g := NewWithT(t)
-
-	hw := envtestHardware(g, tinkerbell, namespace)
-	scope := envtestScope(g, tinkerbell, namespace, rangeTemplate)
-
-	g.Expect(scope.createWorkflow(hw)).To(Succeed(), "the API server must accept the Template and the Workflow")
-
-	wf := &tinkv2.Workflow{}
-	g.Expect(tinkerbell.Get(scope.ctx, client.ObjectKey{Name: wfMachine, Namespace: namespace}, wf)).To(Succeed())
-	g.Expect(wf.Annotations).To(HaveKey(AnnotationCompatibilityMode))
-	g.Expect(wf.Annotations).To(HaveKeyWithValue(conversion.AnnotationTemplate, wfMachine))
-	g.Expect(tinkerbell.Get(scope.ctx, client.ObjectKey{Name: wfMachine, Namespace: namespace}, &tinkv1.Template{})).To(Succeed())
-
-	g.Expect(scope.removeDependencies()).To(Succeed())
-}
-
-// testBootOptionsCRDs returns a test that creates a native Workflow with options.
+// testBootOptionsCRDs returns a test that creates a Workflow with options.
 func testBootOptionsCRDs(options infrastructurev1.BootOptions) func(*testing.T, client.Client, string) {
 	return func(t *testing.T, tinkerbell client.Client, namespace string) {
 		t.Helper()
 		g := NewWithT(t)
 
 		hw := envtestHardware(g, tinkerbell, namespace)
-		scope := envtestScope(g, tinkerbell, namespace, talosTemplate)
+		scope := envtestScope(g, tinkerbell, namespace)
+		scope.tinkerbellMachine.Spec.Tasks = talosTasks()
 		scope.tinkerbellMachine.Spec.BootOptions = options
 
 		g.Expect(scope.createWorkflow(hw)).To(Succeed(), "the API server must accept the boot options")
@@ -263,8 +244,49 @@ func testBootOptionsCRDs(options infrastructurev1.BootOptions) func(*testing.T, 
 		wf := &tinkv2.Workflow{}
 		g.Expect(tinkerbell.Get(scope.ctx, client.ObjectKey{Name: wfMachine, Namespace: namespace}, wf)).To(Succeed())
 		g.Expect(wf.Spec.Tasks[0].Boot.Method).NotTo(BeEmpty())
-		g.Expect(wf.Annotations).NotTo(HaveKey(AnnotationCompatibilityMode))
 	}
+}
+
+// testSecureBootCRDs creates a Workflow from customboot options that change Secure Boot in each
+// of the four ways, so the Tinkerbell schema must accept every secureBoot operation CAPT writes.
+func testSecureBootCRDs(t *testing.T, tinkerbell client.Client, namespace string) {
+	t.Helper()
+	g := NewWithT(t)
+
+	hw := envtestHardware(g, tinkerbell, namespace)
+	scope := envtestScope(g, tinkerbell, namespace)
+	scope.tinkerbellMachine.Spec.Tasks = talosTasks()
+	scope.tinkerbellMachine.Spec.BootOptions = infrastructurev1.BootOptions{
+		BootMode: infrastructurev1.BootModeCustomboot,
+		Customboot: &infrastructurev1.TaskCustomboot{PreOperations: []infrastructurev1.BMCOperations{
+			{SecureBoot: &infrastructurev1.BMCSecureBootOperation{Policy: infrastructurev1.SecureBootPolicyCustom}},
+			{SecureBoot: &infrastructurev1.BMCSecureBootOperation{ResetKeys: &infrastructurev1.BMCSecureBootResetKeys{ResetType: "DeleteAllKeys"}}},
+			{SecureBoot: &infrastructurev1.BMCSecureBootOperation{
+				ResetKeys: &infrastructurev1.BMCSecureBootResetKeys{Database: "dbx", ResetType: "ResetAllKeysToDefault"},
+			}},
+			{SecureBoot: &infrastructurev1.BMCSecureBootOperation{CertificateImport: &infrastructurev1.BMCSecureBootCertificateImport{
+				Database:                   "db",
+				CertificatePEMConfigMapRef: infrastructurev1.BMCConfigMapKeyReference{Name: "db-cert", Key: "cert.pem"},
+			}}},
+			{SecureBoot: &infrastructurev1.BMCSecureBootOperation{Enabled: ptr.To(true)}, TimeoutSeconds: 60},
+		}},
+	}
+
+	g.Expect(scope.createWorkflow(hw)).To(Succeed(), "the API server must accept the secureBoot operations")
+
+	wf := &tinkv2.Workflow{}
+	g.Expect(tinkerbell.Get(scope.ctx, client.ObjectKey{Name: wfMachine, Namespace: namespace}, wf)).To(Succeed())
+	g.Expect(wf.Spec.Tasks[0].Boot.CustomBoot).NotTo(BeNil())
+	g.Expect(wf.Spec.Tasks[0].Boot.CustomBoot.PreOperations).To(Equal([]rufiov2.Operation{
+		{SecureBoot: &rufiov2.SecureBootOperation{Policy: rufiov2.SecureBootPolicyCustom}},
+		{SecureBoot: &rufiov2.SecureBootOperation{ResetKeys: &rufiov2.SecureBootResetKeys{ResetType: "DeleteAllKeys"}}},
+		{SecureBoot: &rufiov2.SecureBootOperation{ResetKeys: &rufiov2.SecureBootResetKeys{Database: "dbx", ResetType: "ResetAllKeysToDefault"}}},
+		{SecureBoot: &rufiov2.SecureBootOperation{CertificateImport: &rufiov2.SecureBootCertificateImport{
+			Database:                   "db",
+			CertificatePEMConfigMapRef: rufiov2.ConfigMapKeyReference{Name: "db-cert", Key: "cert.pem"},
+		}}},
+		{SecureBoot: &rufiov2.SecureBootOperation{Enabled: ptr.To(true)}, TimeoutSeconds: ptr.To(int64(60))},
+	}))
 }
 
 func testBMCJobCRDs(t *testing.T, tinkerbell client.Client, namespace string) {
@@ -272,7 +294,7 @@ func testBMCJobCRDs(t *testing.T, tinkerbell client.Client, namespace string) {
 	g := NewWithT(t)
 
 	hw := envtestHardware(g, tinkerbell, namespace)
-	scope := envtestScope(g, tinkerbell, namespace, talosTemplate)
+	scope := envtestScope(g, tinkerbell, namespace)
 
 	g.Expect(scope.createPowerOffJob(hw)).To(MatchError(ContainSubstring("requeue to wait for job.bmc completion")))
 	g.Expect(scope.createPowerCycleJob(hw)).To(Succeed())
@@ -304,7 +326,7 @@ func testHardwareWritesCRDs(t *testing.T, tinkerbell client.Client, namespace st
 		},
 	}
 	hw := &tinkv2.Hardware{}
-	g.Expect(conversion.HardwareToV1Alpha2(v1, hw)).To(Succeed())
+	g.Expect(v1.ConvertTo(hw)).To(Succeed())
 	hw.ResourceVersion = ""
 	g.Expect(tinkerbell.Create(context.Background(), hw)).To(Succeed())
 
@@ -313,7 +335,7 @@ func testHardwareWritesCRDs(t *testing.T, tinkerbell client.Client, namespace st
 	machine := ipamMachine()
 	machine.Namespace = namespace
 	claim, address := boundClaim(machine, hw, ipamMAC)
-	scope := envtestScope(g, tinkerbell, namespace, talosTemplate, claim, address)
+	scope := envtestScope(g, tinkerbell, namespace, claim, address)
 	// The claim is controlled by the machine with ipamMachine()'s UID.
 	scope.tinkerbellMachine.UID = machine.UID
 	scope.tinkerbellMachine.Spec.AddressFromPool = machine.Spec.AddressFromPool
@@ -345,7 +367,7 @@ func testHardwareWritesCRDs(t *testing.T, tinkerbell client.Client, namespace st
 	g.Expect(released.Finalizers).To(BeEmpty())
 
 	view := &tinkv1.Hardware{}
-	g.Expect(conversion.HardwareToV1Alpha1(released, view)).To(Succeed())
+	g.Expect(view.ConvertFrom(released)).To(Succeed())
 	g.Expect(view.Spec.BMCRef).To(Equal(v1.Spec.BMCRef))
 	g.Expect(view.Spec.Metadata.Facility).To(Equal(v1.Spec.Metadata.Facility))
 	g.Expect(view.Spec.Interfaces[0].DHCP.UEFI).To(BeTrue())

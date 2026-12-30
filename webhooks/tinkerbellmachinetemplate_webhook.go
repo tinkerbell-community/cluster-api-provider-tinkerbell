@@ -50,7 +50,7 @@ func (w *TinkerbellMachineTemplate) SetupWebhookWithManager(mgr ctrl.Manager) er
 // because TinkerbellMachineTemplateResource.Spec uses TinkerbellMachineConfig (which
 // does not include those fields) instead of TinkerbellMachineSpec.
 func (w *TinkerbellMachineTemplate) ValidateCreate(_ context.Context, obj *infrastructurev1.TinkerbellMachineTemplate) (admission.Warnings, error) {
-	return validateMachineTemplateSource(obj)
+	return validateMachineTemplateSource(obj, "")
 }
 
 // ValidateUpdate implements admission.Validator. See validateTemplateSpecImmutable for what is
@@ -67,21 +67,22 @@ func (w *TinkerbellMachineTemplate) ValidateUpdate(
 		return nil, err
 	}
 
-	return validateMachineTemplateSource(newTMT)
+	return validateMachineTemplateSource(newTMT, notTranslated(oldTMT))
 }
 
 // validateMachineTemplateSource checks what the machines stamped from tmt provision from, and
-// warns about deprecated template fields.
-func validateMachineTemplateSource(tmt *infrastructurev1.TinkerbellMachineTemplate) (admission.Warnings, error) {
+// warns about what a write through v1beta1 leaves to be done. was is what notTranslated says of
+// the template before an update.
+func validateMachineTemplateSource(tmt *infrastructurev1.TinkerbellMachineTemplate, was string) (admission.Warnings, error) {
 	path := field.NewPath("spec", "template", "spec")
 	spec := tmt.Spec.Template.Spec
 
-	errs := validateSource(path, spec.Tasks, spec.TemplateInline, spec.TemplateRef)
+	errs := validateSource(path, spec.Tasks)
+	errs = append(errs, validateTranslation(path, tmt, was)...)
 	errs = append(errs, validateReferences(path, tmt.Namespace, &spec)...)
 	errs = append(errs, validateDeprovision(path.Child("deprovision"), spec.Deprovision)...)
 
-	return deprecationWarnings(path, spec.TemplateInline, spec.TemplateRef),
-		aggregateObjErrors(tmt.GroupVersionKind().GroupKind(), tmt.Name, errs)
+	return translationWarnings(tmt), aggregateObjErrors(tmt.GroupVersionKind().GroupKind(), tmt.Name, errs)
 }
 
 // ValidateDelete implements admission.Validator.

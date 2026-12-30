@@ -67,8 +67,7 @@ func validateMachinePool(pool *infrastructurev1.TinkerbellMachinePool) (admissio
 	path := field.NewPath("spec")
 	config := &pool.Spec.TinkerbellMachineConfig
 
-	return deprecationWarnings(path, config.TemplateInline, config.TemplateRef),
-		aggregateObjErrors(pool.GroupVersionKind().GroupKind(), pool.Name, validateMachineConfig(path, pool.Namespace, config))
+	return nil, aggregateObjErrors(pool.GroupVersionKind().GroupKind(), pool.Name, validateMachineConfig(path, pool.Namespace, config))
 }
 
 // TinkerbellMachinePoolTemplate implements webhook interfaces for the
@@ -121,6 +120,5 @@ func validateMachinePoolTemplate(tmpl *infrastructurev1.TinkerbellMachinePoolTem
 	path := field.NewPath("spec", "template", "spec")
 	config := &tmpl.Spec.Template.Spec
 
-	return deprecationWarnings(path, config.TemplateInline, config.TemplateRef),
-		aggregateObjErrors(tmpl.GroupVersionKind().GroupKind(), tmpl.Name, validateMachineConfig(path, tmpl.Namespace, config))
+	return nil, aggregateObjErrors(tmpl.GroupVersionKind().GroupKind(), tmpl.Name, validateMachineConfig(path, tmpl.Namespace, config))
 }

@@ -59,27 +59,12 @@ func Test_validateSource(t *testing.T) {
 	withRefs.TaskInline.References = map[string]infrastructurev1.TaskReference{"secret": {Name: "s", Resource: "secrets", Version: "v1"}}
 
 	for _, tt := range []struct {
-		name           string
-		tasks          []infrastructurev1.MachineTask
-		templateInline string
-		templateRef    *infrastructurev1.ObjectRef
-		want           []field.ErrorType
+		name  string
+		tasks []infrastructurev1.MachineTask
+		want  []field.ErrorType
 	}{
 		{name: "no source"},
 		{name: "tasks only", tasks: []infrastructurev1.MachineTask{inline(), ref("b")}},
-		{name: "templateInline only", templateInline: "t"},
-		{
-			name:           "tasks and templateInline",
-			tasks:          []infrastructurev1.MachineTask{inline()},
-			templateInline: "t",
-			want:           []field.ErrorType{field.ErrorTypeForbidden},
-		},
-		{
-			name:        "tasks and templateRef",
-			tasks:       []infrastructurev1.MachineTask{inline()},
-			templateRef: &infrastructurev1.ObjectRef{Name: "t"},
-			want:        []field.ErrorType{field.ErrorTypeForbidden},
-		},
 		{
 			name:  "entry with both taskRef and taskInline",
 			tasks: []infrastructurev1.MachineTask{both},
@@ -112,7 +97,7 @@ func Test_validateSource(t *testing.T) {
 			t.Parallel()
 			g := NewWithT(t)
 
-			errs := validateSource(field.NewPath("spec"), tt.tasks, tt.templateInline, tt.templateRef)
+			errs := validateSource(field.NewPath("spec"), tt.tasks)
 			if len(tt.want) == 0 {
 				g.Expect(errs).To(BeEmpty())
 
@@ -124,25 +109,10 @@ func Test_validateSource(t *testing.T) {
 	}
 }
 
-func Test_deprecationWarnings(t *testing.T) {
-	t.Parallel()
-	g := NewWithT(t)
-
-	g.Expect(deprecationWarnings(field.NewPath("spec"), "t", nil)).
-		To(Equal(admission.Warnings{"spec.templateInline is deprecated; use spec.tasks"}))
-	g.Expect(deprecationWarnings(field.NewPath("spec"), "", &infrastructurev1.ObjectRef{Name: "t"})).
-		To(Equal(admission.Warnings{"spec.templateRef is deprecated; use spec.tasks"}))
-	g.Expect(deprecationWarnings(field.NewPath("spec"), "", nil)).To(BeEmpty())
-}
-
-// createAll calls ValidateCreate on every webhook with a machine config and the same source
-// fields on the cluster, keyed by webhook.
+// createAll calls ValidateCreate on every webhook with a machine config and the same tasks on
+// the cluster, keyed by webhook.
 func createAll(config infrastructurev1.TinkerbellMachineConfig) map[string]func() (admission.Warnings, error) {
-	cluster := infrastructurev1.TinkerbellClusterSpec{
-		Tasks:          config.Tasks,
-		TemplateInline: config.TemplateInline,
-		TemplateRef:    config.TemplateRef,
-	}
+	cluster := infrastructurev1.TinkerbellClusterSpec{Tasks: config.Tasks}
 
 	return map[string]func() (admission.Warnings, error){
 		"TinkerbellMachine": func() (admission.Warnings, error) {
@@ -168,68 +138,168 @@ func createAll(config infrastructurev1.TinkerbellMachineConfig) map[string]func(
 	}
 }
 
-func Test_webhooks_warn_on_deprecated_fields(t *testing.T) {
+func Test_webhooks_accept_tasks_without_warning(t *testing.T) {
 	t.Parallel()
 
-	want := map[string]string{
-		"TinkerbellMachine":         "spec.templateInline is deprecated; use spec.tasks",
-		"TinkerbellMachineTemplate": "spec.template.spec.templateInline is deprecated; use spec.template.spec.tasks",
-		"TinkerbellCluster":         "spec.templateInline is deprecated; use spec.tasks",
-		"TinkerbellClusterTemplate": "spec.template.spec.templateInline is deprecated; use spec.template.spec.tasks",
-	}
-
-	for kind, create := range createAll(infrastructurev1.TinkerbellMachineConfig{TemplateInline: "t"}) {
-		t.Run(kind, func(t *testing.T) {
-			t.Parallel()
-			g := NewWithT(t)
-
-			warnings, err := create()
-			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(warnings).To(Equal(admission.Warnings{want[kind]}))
-		})
-	}
-}
-
-func Test_webhooks_reject_two_sources(t *testing.T) {
-	t.Parallel()
-
-	config := infrastructurev1.TinkerbellMachineConfig{
-		Tasks:          []infrastructurev1.MachineTask{inline()},
-		TemplateInline: "t",
-	}
+	config := infrastructurev1.TinkerbellMachineConfig{Tasks: []infrastructurev1.MachineTask{inline(), ref("b")}}
 
 	for kind, create := range createAll(config) {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			g := NewWithT(t)
 
-			_, err := create()
-			g.Expect(err).To(MatchError(ContainSubstring("at most one of tasks, templateInline and templateRef may be set")))
+			warnings, err := create()
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(warnings).To(BeEmpty())
 		})
 	}
 }
 
-// A v1beta1 client has no tasks field, but its write converts to a v1beta2 object that restores
-// the tasks stashed in the conversion annotation: setting templateOverride then makes two
-// sources, which the v1beta2 CEL rules never see on a v1beta1 write, so the webhook must.
-func Test_webhook_rejects_a_v1beta1_write_restoring_tasks_next_to_a_template(t *testing.T) {
+func Test_webhooks_reject_an_entry_with_two_tasks(t *testing.T) {
+	t.Parallel()
+
+	both := inline()
+	both.TaskRef = &infrastructurev1.TaskRef{Name: "shared"}
+
+	for kind, create := range createAll(infrastructurev1.TinkerbellMachineConfig{Tasks: []infrastructurev1.MachineTask{both}}) {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			g := NewWithT(t)
+
+			_, err := create()
+			g.Expect(err).To(MatchError(ContainSubstring("exactly one of taskRef and taskInline must be set")))
+		})
+	}
+}
+
+// v1alpha1Template is a Tinkerbell v1alpha1 Template with one task, run on worker.
+func v1alpha1Template(worker string) string {
+	return `version: "0.1"
+name: install
+global_timeout: 600
+tasks:
+  - name: "os installation"
+    worker: "` + worker + `"
+    actions:
+      - name: "write image"
+        image: quay.io/tinkerbell/actions/image2disk:latest
+        timeout: 60
+`
+}
+
+// A v1beta1 client names a Tinkerbell v1alpha1 Template; its write converts to a v1beta2 object
+// with the tasks the Template converts to, which the webhook accepts like tasks written through
+// v1beta2.
+func Test_webhook_accepts_a_v1beta1_write_whose_template_converts(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 
+	// Tasks written through v1beta2 before are replaced: the template is what v1beta1 says.
 	hub := &infrastructurev1.TinkerbellMachine{}
 	hub.Spec.Tasks = []infrastructurev1.MachineTask{inline()}
 
 	spoke := &infrav1beta1.TinkerbellMachine{}
 	g.Expect(infrav1beta1.ConvertMachineFromHub(spoke, hub)).To(Succeed())
 
-	spoke.Spec.TemplateOverride = "t"
+	spoke.Spec.TemplateOverride = v1alpha1Template("{{.device_1}}")
 
 	written := &infrastructurev1.TinkerbellMachine{}
-	g.Expect(infrav1beta1.ConvertMachineToHub(spoke, written)).To(Succeed())
-	g.Expect(written.Spec.Tasks).To(HaveLen(1), "the stashed tasks come back")
+	g.Expect(infrav1beta1.ConvertMachineToHub(spoke, written, nil)).To(Succeed())
+	g.Expect(written.Spec.Tasks).To(HaveLen(1))
+	g.Expect(written.Spec.Tasks[0].Name).To(Equal("os-installation"))
+	g.Expect(written.Spec.Tasks[0].TaskInline).NotTo(BeNil())
 
-	_, err := (&TinkerbellMachine{}).ValidateCreate(context.Background(), written)
-	g.Expect(err).To(MatchError(ContainSubstring("at most one of tasks, templateInline and templateRef may be set")))
+	warnings, err := (&TinkerbellMachine{}).ValidateCreate(context.Background(), written)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(warnings).To(BeEmpty())
+}
+
+// A Template with no Tinkerbell v1alpha2 form converts to an object without tasks that says why.
+// The webhook refuses the write that makes an object so, and lets the later writes of an object
+// that already is through: among them the one that removes its finalizer.
+func Test_webhooks_reject_a_v1beta1_write_whose_template_does_not_convert(t *testing.T) {
+	t.Parallel()
+
+	const reason = "runs on worker"
+
+	// A task that runs on another machine than the one being provisioned.
+	data := v1alpha1Template("{{.device_2}}")
+
+	t.Run("TinkerbellMachine", func(t *testing.T) {
+		t.Parallel()
+		g := NewWithT(t)
+
+		spoke := &infrav1beta1.TinkerbellMachine{}
+		spoke.Spec.TemplateOverride = data
+
+		written := &infrastructurev1.TinkerbellMachine{}
+		g.Expect(infrav1beta1.ConvertMachineToHub(spoke, written, nil)).To(Succeed())
+		g.Expect(written.Spec.Tasks).To(BeEmpty())
+		g.Expect(written.Annotations).To(HaveKey(infrastructurev1.AnnotationNotTranslated))
+
+		w := &TinkerbellMachine{}
+
+		_, err := w.ValidateCreate(context.Background(), written)
+		g.Expect(err).To(MatchError(And(ContainSubstring("spec.templateOverride"), ContainSubstring(reason))))
+
+		_, err = w.ValidateUpdate(context.Background(), &infrastructurev1.TinkerbellMachine{}, written)
+		g.Expect(err).To(MatchError(ContainSubstring(reason)), "an update that sets such a template")
+
+		warnings, err := w.ValidateUpdate(context.Background(), written.DeepCopy(), written)
+		g.Expect(err).NotTo(HaveOccurred(), "an object that already is so stays writable")
+		g.Expect(warnings).To(ConsistOf(ContainSubstring(reason)))
+	})
+
+	t.Run("TinkerbellMachineTemplate", func(t *testing.T) {
+		t.Parallel()
+		g := NewWithT(t)
+
+		spoke := &infrav1beta1.TinkerbellMachineTemplate{}
+		spoke.Spec.Template.Spec.TemplateOverride = data
+
+		written := &infrastructurev1.TinkerbellMachineTemplate{}
+		g.Expect(infrav1beta1.ConvertMachineTemplateToHub(spoke, written, nil)).To(Succeed())
+
+		_, err := (&TinkerbellMachineTemplate{}).ValidateCreate(context.Background(), written)
+		g.Expect(err).To(MatchError(And(ContainSubstring("spec.template.spec.templateOverride"), ContainSubstring(reason))))
+	})
+
+	t.Run("TinkerbellCluster", func(t *testing.T) {
+		t.Parallel()
+		g := NewWithT(t)
+
+		spoke := &infrav1beta1.TinkerbellCluster{}
+		spoke.Spec.TemplateOverride = data
+
+		written := &infrastructurev1.TinkerbellCluster{}
+		g.Expect(infrav1beta1.ConvertClusterToHub(spoke, written, nil)).To(Succeed())
+
+		w := &TinkerbellCluster{}
+
+		_, err := w.ValidateCreate(context.Background(), written)
+		g.Expect(err).To(MatchError(And(ContainSubstring("spec.templateOverride"), ContainSubstring(reason))))
+
+		_, err = w.ValidateUpdate(context.Background(), written.DeepCopy(), written)
+		g.Expect(err).NotTo(HaveOccurred())
+	})
+}
+
+// A v1beta1 cluster names a Template object. The conversion reads no object: the v1beta2 cluster
+// carries the reference in an annotation, and the webhook accepts it with a warning.
+func Test_webhook_warns_about_a_v1beta1_template_reference(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	spoke := &infrav1beta1.TinkerbellCluster{}
+	spoke.Spec.TemplateOverrideRef = &infrav1beta1.ObjectRef{Name: "install", Namespace: "tink"}
+
+	written := &infrastructurev1.TinkerbellCluster{}
+	g.Expect(infrav1beta1.ConvertClusterToHub(spoke, written, nil)).To(Succeed())
+	g.Expect(written.Annotations).To(HaveKeyWithValue(infrastructurev1.AnnotationTemplateRef, "tink/install"))
+
+	warnings, err := (&TinkerbellCluster{}).ValidateCreate(context.Background(), written)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(warnings).To(ConsistOf(And(ContainSubstring("templateOverrideRef is deprecated"), ContainSubstring(`"tink/install"`))))
 }
 
 func TestValidateDeprovisionRejectsInlineReferences(t *testing.T) {

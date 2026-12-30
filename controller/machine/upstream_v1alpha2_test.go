@@ -19,7 +19,6 @@ package machine
 // Tests of what the move to upstream's v1alpha2 types changed in how CAPT provisions a machine.
 
 import (
-	"strings"
 	"testing"
 
 	. "github.com/onsi/gomega" //nolint:revive // one day we will remove gomega
@@ -69,7 +68,7 @@ func Test_ensureHardwareAgent(t *testing.T) {
 			hw := workflowTestHardware(false)
 			hw.Spec.Agent = tc.agent
 			hw.Spec.Instance.LookupID = tc.lookupID
-			scope := workflowTestScope(g, "", hw)
+			scope := workflowTestScope(g, hw)
 
 			g.Expect(scope.ensureHardwareAgent(hw)).To(Succeed())
 
@@ -92,7 +91,7 @@ func Test_createTaskWorkflow_refuses_a_task_in_another_namespace(t *testing.T) {
 	g := NewWithT(t)
 
 	hw := workflowTestHardware(false)
-	scope := workflowTestScope(g, "", hw, sharedTask("shared", "elsewhere"))
+	scope := workflowTestScope(g, hw, sharedTask("shared", "elsewhere"))
 	scope.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{
 		inlineTask("a"),
 		{Name: "shared", TaskRef: &infrastructurev1.TaskRef{Name: "shared", Namespace: "elsewhere"}},
@@ -111,7 +110,7 @@ func Test_taskWorkflow_machine_variables_win_over_vars(t *testing.T) {
 	g := NewWithT(t)
 
 	hw := workflowTestHardware(false)
-	scope := workflowTestScope(g, "", hw)
+	scope := workflowTestScope(g, hw)
 	scope.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{inlineTask("install")}
 	scope.tinkerbellMachine.Spec.Vars = map[string]string{"device_1": "mine", "hardware_name": wfHardware, "disk": "/dev/sda"}
 
@@ -128,24 +127,25 @@ func Test_taskWorkflow_machine_variables_win_over_vars(t *testing.T) {
 	g.Expect(scope.tinkerbellMachine.Spec.Vars).To(HaveKeyWithValue("device_1", "mine"), "the machine's spec is not changed")
 }
 
-// Inline Tasks were written against Tinkerbell's earlier v1alpha2 paths; CAPT rewrites them when
-// it creates the Task, and says which it could not.
-func Test_createWorkflow_rewrites_inline_task_paths(t *testing.T) {
+// Inline Tasks are created as written: their template text is Tinkerbell's to render, and CAPT
+// neither rewrites its paths nor records anything about them.
+func Test_createWorkflow_passes_inline_task_paths_through(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 
 	hw := workflowTestHardware(false)
-	scope := workflowTestScope(g, "", hw)
+	scope := workflowTestScope(g, hw)
+	env := map[string]string{
+		"WORKER": "{{ .workflow.spec.globals.templateMap.device_1 }}",
+		"ARCH":   "{{ .hardware.spec.arch }}",
+		"TLS":    "{{ .hardware.spec.bmc.connection.insecureTLS }}",
+	}
 	scope.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{{
 		Name: "install",
 		TaskInline: &infrastructurev1.TaskSpec{Actions: []infrastructurev1.TaskAction{{
 			Name:  "write",
 			Image: "quay.io/x/image2disk",
-			Env: map[string]string{
-				"WORKER": "{{ .workflow.spec.globals.templateMap.device_1 }}",
-				"ARCH":   "{{ .hardware.spec.arch }}",
-				"TLS":    "{{ .hardware.spec.bmc.connection.insecureTLS }}",
-			},
+			Env:   env,
 		}}},
 	}}
 
@@ -153,30 +153,8 @@ func Test_createWorkflow_rewrites_inline_task_paths(t *testing.T) {
 
 	tasks := listTasks(g, scope)
 	g.Expect(tasks).To(HaveLen(1))
-	g.Expect(tasks[0].Spec.Actions[0].Env).To(Equal(map[string]string{
-		"WORKER": "{{ .workflow.spec.vars.device_1 }}",
-		"ARCH":   "{{ .hardware.spec.platform.arch }}",
-		"TLS":    "{{ .hardware.spec.bmc.connection.insecureTLS }}",
-	}))
-	g.Expect(recordedEvents(scope)).To(ContainElement(SatisfyAll(
-		HavePrefix("Warning TaskTemplatePathsNotRewritten"), ContainSubstring("spec.actions[0].env.TLS"))))
-}
-
-// A template task whose worker is not the Hardware's Agent cannot run natively: a v1alpha2 task
-// targeting the Hardware runs on the Hardware's Agent. It runs in v1alpha1 compatibility mode.
-func Test_createWorkflow_template_worker_on_another_agent_runs_in_compatibility_mode(t *testing.T) {
-	t.Parallel()
-	g := NewWithT(t)
-
-	data := strings.Replace(talosTemplate, `worker: "{{.device_1}}"`, `worker: "aa:bb:cc:dd:ee:ff"`, 1)
-	hw := workflowTestHardware(false)
-	scope := workflowTestScope(g, data, hw)
-
-	g.Expect(scope.createWorkflow(hw)).To(Succeed())
-
-	wf := getWorkflow(g, scope)
-	g.Expect(wf.Annotations).To(HaveKeyWithValue(AnnotationCompatibilityMode, ContainSubstring("aa:bb:cc:dd:ee:ff")))
-	g.Expect(listTasks(g, scope)).To(BeEmpty())
+	g.Expect(tasks[0].Spec.Actions[0].Env).To(Equal(env))
+	g.Expect(recordedEvents(scope)).To(BeEmpty())
 }
 
 // Tinkerbell leaves a Workflow it cannot render unstarted; once it has started, a False

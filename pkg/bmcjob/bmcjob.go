@@ -18,7 +18,6 @@ limitations under the License.
 package bmcjob
 
 import (
-	"github.com/tinkerbell/tinkerbell/api/conversion"
 	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	rufiov2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell/bmc"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -60,18 +59,8 @@ func Completed(job *rufiov2.Job) (done, failed bool) {
 }
 
 // HasBMC reports whether Rufio can reach hw's BMC from a Job that references hw: hw has its own
-// spec.bmc.connection, or it was created through v1alpha1 with a bmcRef naming a deprecated bmc
-// Machine, which Rufio still resolves through the Hardware.
+// spec.bmc. Hardware created through v1alpha1 with a bmcRef naming a bmc Machine gets one when
+// Tinkerbell moves that Machine's connection into it.
 func HasBMC(hw *tinkv2.Hardware) bool {
-	if hw == nil {
-		return false
-	}
-
-	if hw.Spec.BMC != nil && hw.Spec.BMC.Host != "" {
-		return true
-	}
-
-	ref := conversion.HardwareBMCRef(hw)
-
-	return ref != nil && ref.Name != ""
+	return hw != nil && hw.Spec.BMC != nil && hw.Spec.BMC.Host != ""
 }

@@ -34,7 +34,7 @@ func Test_tinkerbell_machine_template_immutability(t *testing.T) {
 			return &v1beta2.TinkerbellMachineTemplate{
 				Spec: v1beta2.TinkerbellMachineTemplateSpec{
 					Template: v1beta2.TinkerbellMachineTemplateResource{
-						Spec: v1beta2.TinkerbellMachineConfig{TemplateInline: marker},
+						Spec: v1beta2.TinkerbellMachineConfig{Vars: map[string]string{"marker": marker}},
 					},
 				},
 			}

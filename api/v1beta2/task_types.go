@@ -221,10 +221,14 @@ type TaskBootOptions struct {
 type TaskCustomboot struct {
 	// PreOperations are the BMC operations that will be run before any Task Actions.
 	// In most cases these operations should get a machine into a state where a Tink Agent is running.
+	// A Tinkerbell Workflow task takes at most 32.
+	// +kubebuilder:validation:MaxItems=32
 	PreOperations []BMCOperations `json:"preOperations,omitempty"`
 	// PostOperations are the BMC operations that will be run after all Task Actions have completed.
 	// In most cases these operations should get a machine into a state where it can be powered off or rebooted and remove any mounted virtual media.
 	// These operations will be run only if all the associated Task Actions complete successfully.
+	// A Tinkerbell Workflow task takes at most 32.
+	// +kubebuilder:validation:MaxItems=32
 	PostOperations []BMCOperations `json:"postOperations,omitempty"`
 }
 
@@ -319,6 +323,80 @@ type BMCNetworkBootConfig struct {
 	HTTPBootTLSMode *string `json:"httpBootTLSMode,omitempty"`
 }
 
+// BMCSecureBootOperation changes a machine's UEFI Secure Boot. Exactly one field must be set; to
+// make several changes, use one operation per change. Operations are sent to the BMC in the
+// order they are listed, but when the BMC applies them (typically on the next reboot) is up to
+// the BMC.
+// +kubebuilder:validation:MinProperties:=1
+// +kubebuilder:validation:MaxProperties:=1
+type BMCSecureBootOperation struct {
+	// Enabled turns UEFI Secure Boot on (true) or off (false).
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// Policy is which Secure Boot keys the platform uses: Standard uses the platform's default
+	// keys, Custom lets the keys be changed through the BMC. This is distinct from enabling
+	// Secure Boot itself and from the standardized Setup/Audit/User/Deployed platform mode. Not
+	// every BMC supports it; the operation fails with the BMC's error if it doesn't.
+	Policy BMCSecureBootPolicy `json:"policy,omitempty"`
+
+	// ResetKeys resets or deletes Secure Boot keys, in all key databases or in one.
+	ResetKeys *BMCSecureBootResetKeys `json:"resetKeys,omitempty"`
+
+	// CertificateImport imports a certificate into a single Secure Boot key database.
+	CertificateImport *BMCSecureBootCertificateImport `json:"certificateImport,omitempty"`
+}
+
+// BMCSecureBootPolicy is which Secure Boot keys a platform uses.
+// +kubebuilder:validation:Enum=Standard;Custom
+type BMCSecureBootPolicy string
+
+const (
+	// SecureBootPolicyStandard uses the platform's default Secure Boot keys.
+	SecureBootPolicyStandard BMCSecureBootPolicy = "Standard"
+
+	// SecureBootPolicyCustom lets the Secure Boot keys be changed through the BMC.
+	SecureBootPolicyCustom BMCSecureBootPolicy = "Custom"
+)
+
+// BMCSecureBootResetKeys is a reset of UEFI Secure Boot keys.
+// +kubebuilder:validation:XValidation:rule="!has(self.database) || self.resetType != 'DeletePK'",message="DeletePK can't be used with a database; it applies to PK only"
+type BMCSecureBootResetKeys struct {
+	// Database is the UEFI Secure Boot key database to reset. Unset means every database, PK
+	// included. PK is not offered; use DeletePK, without a database, to clear it.
+	// +kubebuilder:validation:Enum=KEK;db;dbx
+	Database string `json:"database,omitempty"`
+
+	// ResetType is the type of key reset: ResetAllKeysToDefault restores the keys to their
+	// platform defaults, DeleteAllKeys deletes them, and DeletePK deletes only PK. DeleteAllKeys
+	// on every database and DeletePK both put the firmware in Setup Mode.
+	// +kubebuilder:validation:Enum=ResetAllKeysToDefault;DeleteAllKeys;DeletePK
+	ResetType string `json:"resetType"`
+}
+
+// BMCSecureBootCertificateImport is an import of a certificate into a single UEFI Secure Boot key
+// database, without touching any other database (e.g. leaving PK, and therefore Setup Mode,
+// untouched).
+type BMCSecureBootCertificateImport struct {
+	// Database is the UEFI Secure Boot key database to import the certificate into.
+	// +kubebuilder:validation:Enum=PK;KEK;db;dbx
+	Database string `json:"database"`
+
+	// CertificatePEMConfigMapRef references the key of a ConfigMap, in the namespace of the
+	// machine's Workflow, that holds the PEM-encoded certificate to import.
+	CertificatePEMConfigMapRef BMCConfigMapKeyReference `json:"certificatePEMConfigMapRef"`
+}
+
+// BMCConfigMapKeyReference references a key of a ConfigMap.
+type BMCConfigMapKeyReference struct {
+	// Name of the ConfigMap.
+	// +kubebuilder:validation:MinLength=1
+	Name string `json:"name"`
+
+	// Key within the ConfigMap's data.
+	// +kubebuilder:validation:MinLength=1
+	Key string `json:"key"`
+}
+
 func (b BMCBootDevice) String() string {
 	return string(b)
 }
@@ -335,7 +413,7 @@ func (p BMCPowerAction) String() string {
 // Only a single field in the struct should be defined at any given time
 // as only one operation can be performed at a time.
 // For example either PowerAction or BootDevice.
-// +kubebuilder:validation:XValidation:rule="(has(self.powerAction) ? 1 : 0) + (has(self.bootDevice) ? 1 : 0) + (has(self.virtualMediaAction) ? 1 : 0) + (has(self.networkBootConfig) ? 1 : 0) == 1",message="only one of powerAction, bootDevice, virtualMediaAction, or networkBootConfig can be specified"
+// +kubebuilder:validation:XValidation:rule="(has(self.powerAction) ? 1 : 0) + (has(self.bootDevice) ? 1 : 0) + (has(self.virtualMediaAction) ? 1 : 0) + (has(self.networkBootConfig) ? 1 : 0) + (has(self.secureBoot) ? 1 : 0) == 1",message="only one of powerAction, bootDevice, virtualMediaAction, networkBootConfig, or secureBoot can be specified"
 type BMCOperations struct {
 	// PowerAction represents a baseboard management power operation.
 	// +kubebuilder:validation:Enum=on;off;soft;status;cycle;reset
@@ -351,6 +429,10 @@ type BMCOperations struct {
 	// legacy PXE) in BIOS/UEFI firmware, and/or sets the URL UEFI HTTP Boot fetches its boot
 	// image from. Support for the specific BMC vendor is implemented in bmclib.
 	NetworkBootConfig *BMCNetworkBootConfig `json:"networkBootConfig,omitempty"`
+
+	// SecureBoot changes the machine's UEFI Secure Boot: turns it on or off, chooses the key
+	// policy, resets keys, or imports a certificate.
+	SecureBoot *BMCSecureBootOperation `json:"secureBoot,omitempty"`
 
 	// TimeoutSeconds defines the maximum time in seconds the Operation is allowed to run.
 	// If not defined, the default from the runtime is used.

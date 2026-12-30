@@ -89,18 +89,6 @@ func Test_validateReferences(t *testing.T) {
 			name:   "templated namespace of the Hardware",
 			config: infrastructurev1.TinkerbellMachineConfig{References: with(func(r *infrastructurev1.WorkflowReference) { r.Namespace = "{{ .hardware_namespace }}" })},
 		},
-		{
-			name:   "references with templateInline",
-			config: infrastructurev1.TinkerbellMachineConfig{References: valid, TemplateInline: "t"},
-			want:   []field.ErrorType{field.ErrorTypeForbidden},
-			detail: "references and vars apply to tasks",
-		},
-		{
-			name:   "vars only with templateRef",
-			config: infrastructurev1.TinkerbellMachineConfig{Vars: map[string]string{"k": "v"}, TemplateRef: &infrastructurev1.ObjectRef{Name: "t"}},
-			want:   []field.ErrorType{field.ErrorTypeForbidden},
-			detail: "references and vars apply to tasks",
-		},
 		{name: "vars only", config: infrastructurev1.TinkerbellMachineConfig{Vars: map[string]string{"k": "{{ .references.x }}"}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -179,9 +167,9 @@ func Test_webhooks_check_references(t *testing.T) {
 }
 
 // A v1beta1 client has no references field, but its write converts to a v1beta2 object that
-// restores the references stashed in the conversion annotation: setting templateOverride then
-// pairs them with a template, which the v1beta2 CEL rules never see on a v1beta1 write.
-func Test_webhook_rejects_a_v1beta1_write_restoring_references_next_to_a_template(t *testing.T) {
+// restores the references stashed in the conversion annotation. With a templateOverride they
+// apply to the tasks it converts to.
+func Test_webhook_accepts_a_v1beta1_write_restoring_references_next_to_a_template(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 
@@ -191,12 +179,13 @@ func Test_webhook_rejects_a_v1beta1_write_restoring_references_next_to_a_templat
 	spoke := &infrav1beta1.TinkerbellMachine{}
 	g.Expect(infrav1beta1.ConvertMachineFromHub(spoke, hub)).To(Succeed())
 
-	spoke.Spec.TemplateOverride = "t"
+	spoke.Spec.TemplateOverride = v1alpha1Template("{{.device_1}}")
 
 	written := &infrastructurev1.TinkerbellMachine{}
-	g.Expect(infrav1beta1.ConvertMachineToHub(spoke, written)).To(Succeed())
+	g.Expect(infrav1beta1.ConvertMachineToHub(spoke, written, nil)).To(Succeed())
 	g.Expect(written.Spec.References).To(HaveLen(1), "the stashed references come back")
+	g.Expect(written.Spec.Tasks).To(HaveLen(1))
 
 	_, err := (&TinkerbellMachine{}).ValidateCreate(context.Background(), written)
-	g.Expect(err).To(MatchError(ContainSubstring("references and vars apply to tasks and cannot be set with templateInline or templateRef")))
+	g.Expect(err).NotTo(HaveOccurred())
 }

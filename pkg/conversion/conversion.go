@@ -20,13 +20,35 @@ package conversion
 
 import (
 	"context"
+	"errors"
+	"text/template"
 
+	"github.com/Masterminds/sprig/v3"
 	"k8s.io/apimachinery/pkg/runtime"
 	crconversion "sigs.k8s.io/controller-runtime/pkg/webhook/conversion"
 
 	infrastructurev1beta1 "github.com/tinkerbell/cluster-api-provider-tinkerbell/api/v1beta1"
 	infrastructurev1 "github.com/tinkerbell/cluster-api-provider-tinkerbell/api/v1beta2"
 )
+
+// errNotRendered is what a template function stand-in returns: a conversion parses a Template
+// and never runs it.
+var errNotRendered = errors.New("templates are not rendered by a conversion")
+
+// templateFuncs are the functions Tinkerbell renders v1alpha1 Templates with, which the
+// conversion of a v1beta1 templateOverride to tasks parses it with. Only their names matter:
+// Sprig's hermetic functions, and Tinkerbell's own helpers, which live in Tinkerbell's root
+// module and are stood in for here.
+//
+//nolint:gochecknoglobals // Built once: the conversions only read it.
+var templateFuncs = func() template.FuncMap {
+	funcs := sprig.HermeticTxtFuncMap()
+	for _, name := range []string{"formatPartition", "netmaskToPrefixLength", "toYaml", "fromYaml"} {
+		funcs[name] = func(...any) (string, error) { return "", errNotRendered }
+	}
+
+	return funcs
+}()
 
 // NewTinkerbellClusterConverter returns a converter constructor for TinkerbellCluster.
 func NewTinkerbellClusterConverter() func(*runtime.Scheme) (crconversion.Converter, error) {
@@ -38,7 +60,7 @@ func NewTinkerbellClusterConverter() func(*runtime.Scheme) (crconversion.Convert
 				return infrastructurev1beta1.ConvertClusterFromHub(spoke, hub)
 			},
 			func(_ context.Context, spoke *infrastructurev1beta1.TinkerbellCluster, hub *infrastructurev1.TinkerbellCluster) error {
-				return infrastructurev1beta1.ConvertClusterToHub(spoke, hub)
+				return infrastructurev1beta1.ConvertClusterToHub(spoke, hub, templateFuncs)
 			},
 		),
 	)
@@ -54,7 +76,7 @@ func NewTinkerbellMachineConverter() func(*runtime.Scheme) (crconversion.Convert
 				return infrastructurev1beta1.ConvertMachineFromHub(spoke, hub)
 			},
 			func(_ context.Context, spoke *infrastructurev1beta1.TinkerbellMachine, hub *infrastructurev1.TinkerbellMachine) error {
-				return infrastructurev1beta1.ConvertMachineToHub(spoke, hub)
+				return infrastructurev1beta1.ConvertMachineToHub(spoke, hub, templateFuncs)
 			},
 		),
 	)
@@ -70,7 +92,7 @@ func NewTinkerbellMachineTemplateConverter() func(*runtime.Scheme) (crconversion
 				return infrastructurev1beta1.ConvertMachineTemplateFromHub(spoke, hub)
 			},
 			func(_ context.Context, spoke *infrastructurev1beta1.TinkerbellMachineTemplate, hub *infrastructurev1.TinkerbellMachineTemplate) error {
-				return infrastructurev1beta1.ConvertMachineTemplateToHub(spoke, hub)
+				return infrastructurev1beta1.ConvertMachineTemplateToHub(spoke, hub, templateFuncs)
 			},
 		),
 	)

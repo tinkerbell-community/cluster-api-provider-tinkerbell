@@ -3,13 +3,9 @@ package machine
 import (
 	"fmt"
 
-	tinkv1 "github.com/tinkerbell/tinkerbell/api/v1alpha1/tinkerbell"
 	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	rufiov2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell/bmc"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	clusterctlv1 "sigs.k8s.io/cluster-api/cmd/clusterctl/api/v1alpha3"
 	"sigs.k8s.io/cluster-api/util/patch"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -149,15 +145,6 @@ func (scope *machineReconcileScope) forEachMoveObject(fn func(client.Object) err
 		return err
 	}
 
-	template, err := scope.ownTemplate()
-	if err != nil {
-		return err
-	}
-
-	if template != nil {
-		objects = append(objects, template)
-	}
-
 	for _, obj := range objects {
 		if err := fn(obj); err != nil {
 			return err
@@ -196,7 +183,7 @@ func (scope *machineReconcileScope) labelledObjects() ([]client.Object, error) {
 		}
 	}
 
-	objects := make([]client.Object, 0, len(workflows.Items)+len(tasks.Items)+len(jobs.Items)+1)
+	objects := make([]client.Object, 0, len(workflows.Items)+len(tasks.Items)+len(jobs.Items))
 	for i := range workflows.Items {
 		objects = append(objects, &workflows.Items[i])
 	}
@@ -210,24 +197,6 @@ func (scope *machineReconcileScope) labelledObjects() ([]client.Object, error) {
 	}
 
 	return objects, nil
-}
-
-// ownTemplate returns the machine's v1alpha1 Template in its own namespace, or nil. The Template
-// is named after the machine, and no longer served on every Tinkerbell.
-func (scope *machineReconcileScope) ownTemplate() (*tinkv1.Template, error) {
-	template := &tinkv1.Template{}
-
-	err := scope.uncachedReader().Get(scope.ctx,
-		types.NamespacedName{Namespace: scope.tinkerbellMachine.Namespace, Name: scope.tinkerbellMachine.Name}, template)
-
-	switch {
-	case err == nil && scope.ownsResource(template):
-		return template, nil
-	case err == nil, apierrors.IsNotFound(err), meta.IsNoMatchError(err):
-		return nil, nil
-	default:
-		return nil, fmt.Errorf("getting the Template: %w", err)
-	}
 }
 
 // disown removes the machine's owner reference from obj.

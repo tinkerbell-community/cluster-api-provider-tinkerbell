@@ -24,11 +24,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tinkerbell/tinkerbell/api/conversion"
 	tinkv2 "github.com/tinkerbell/tinkerbell/api/v1alpha2/tinkerbell"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	infrastructurev1 "github.com/tinkerbell/cluster-api-provider-tinkerbell/api/v1beta2"
 )
@@ -38,23 +40,24 @@ const (
 	sourceMachine  = "TinkerbellMachine"
 	sourceHardware = "Hardware"
 	sourceCluster  = "TinkerbellCluster"
+
+	// sourceClusterTemplate is the Template a cluster written through v1beta1 names in
+	// templateOverrideRef, as the Tasks Tinkerbell translated it to.
+	sourceClusterTemplate = "TinkerbellCluster templateOverrideRef"
 )
 
 // Reasons of the events recorded about a machine's Task list.
 const (
-	conflictingHardwareAnnotationsReason = "ConflictingHardwareAnnotations"
-	deprecatedTemplateSourceReason       = "DeprecatedTemplateSource"
-	bootOptionsIgnoredReason             = "BootOptionsIgnored"
-	templatedCustombootConfigReason      = "TemplatedCustombootConfig"
-	taskNotFoundReason                   = "TaskNotFound"
-	taskNotReadableReason                = "TaskNotReadable"
-	taskManagedByCAPTReason              = "TaskManagedByCAPT"
-	taskConflictReason                   = "TaskConflict"
-	workflowNotRenderedReason            = "WorkflowNotRendered"
-	bootModeWithoutBMCReason             = "BootModeWithoutBMC"
-	taskOutsideNamespaceReason           = "TaskOutsideNamespace"
-	taskTemplatePathsReason              = "TaskTemplatePathsNotRewritten"
-	varsOverriddenReason                 = "VarsOverridden"
+	bootOptionsIgnoredReason    = "BootOptionsIgnored"
+	taskNotFoundReason          = "TaskNotFound"
+	taskNotReadableReason       = "TaskNotReadable"
+	taskManagedByCAPTReason     = "TaskManagedByCAPT"
+	taskConflictReason          = "TaskConflict"
+	workflowNotRenderedReason   = "WorkflowNotRendered"
+	bootModeWithoutBMCReason    = "BootModeWithoutBMC"
+	taskOutsideNamespaceReason  = "TaskOutsideNamespace"
+	varsOverriddenReason        = "VarsOverridden"
+	templateNotTranslatedReason = "TemplateNotTranslated"
 )
 
 var (
@@ -73,15 +76,14 @@ var (
 	// the machine's Workflow: a Workflow runs Tasks of its own namespace only.
 	ErrTaskOutsideNamespace = errors.New("task is not in the Workflow's namespace")
 
+	// ErrTemplateNotTranslated is returned when the Template a cluster written through v1beta1
+	// names in templateOverrideRef has no Tasks to run: Tinkerbell has not translated it, or
+	// cannot, or its Tasks do not all run on the machine.
+	ErrTemplateNotTranslated = errors.New("template has no v1alpha2 Tasks to run")
+
 	// errWorkflowNotRendered is returned while Tinkerbell cannot render the machine's Workflow.
 	errWorkflowNotRendered = errors.New("workflow tasks did not render")
 )
-
-// ErrTemplatedCustombootConfig is returned when a machine running Tasks would take its boot
-// options from a custombootConfig with template expressions: they are v1alpha1 data, which a
-// Workflow running Tasks would render with v1alpha2 data.
-var ErrTemplatedCustombootConfig = errors.New("bootOptions.custombootConfig contains template expressions, " +
-	"which a Workflow running Tasks renders with v1alpha2 data; set bootOptions on the tasks entries instead")
 
 // hardwareTaskRefs returns the Tasks hw's HardwareTaskRefsAnnotation names, in order, as
 // entries referencing them in hw's namespace. Blank items are skipped and repeats kept.
@@ -105,44 +107,91 @@ func hardwareTaskRefs(hw *tinkv2.Hardware) []infrastructurev1.MachineTask {
 
 // taskSource returns the Task list the machine is provisioned from and where it came from: the
 // machine, its Hardware's HardwareTaskRefsAnnotation, or the cluster, the most specific level
-// with any source winning. It returns nil when that source is a template, or there is none, so
-// the template path applies exactly as before.
-func (scope *machineReconcileScope) taskSource(hw *tinkv2.Hardware) ([]infrastructurev1.MachineTask, string) {
-	machine := scope.tinkerbellMachine.Spec
-
-	switch {
-	case len(machine.Tasks) > 0:
-		return machine.Tasks, sourceMachine
-	case machine.TemplateInline != "" || machine.TemplateRef != nil:
-		return nil, ""
+// that has one winning. A cluster written through v1beta1 with a templateOverrideRef has the
+// Tasks Tinkerbell translated that Template to, after its own. It returns nil when no level has
+// a Task list.
+func (scope *machineReconcileScope) taskSource(hw *tinkv2.Hardware) ([]infrastructurev1.MachineTask, string, error) {
+	if tasks := scope.tinkerbellMachine.Spec.Tasks; len(tasks) > 0 {
+		return tasks, sourceMachine, nil
 	}
 
 	if tasks := hardwareTaskRefs(hw); len(tasks) > 0 {
-		if _, ok := hw.Annotations[HardwareTemplateOverrideAnnotation]; ok {
-			scope.warnf(conflictingHardwareAnnotationsReason,
-				"Hardware %s/%s sets both %s and %s; running the Tasks", hw.Namespace, hw.Name,
-				HardwareTaskRefsAnnotation, HardwareTemplateOverrideAnnotation)
+		return tasks, sourceHardware, nil
+	}
+
+	if tasks := scope.tinkerbellCluster.Spec.Tasks; len(tasks) > 0 {
+		return tasks, sourceCluster, nil
+	}
+
+	if ref := scope.tinkerbellCluster.Annotations[infrastructurev1.AnnotationTemplateRef]; ref != "" {
+		tasks, err := scope.templateRefTasks(ref)
+
+		return tasks, sourceClusterTemplate, err
+	}
+
+	return nil, "", nil
+}
+
+// templateRefTasks returns, as tasks entries, the Tasks Tinkerbell translated the v1alpha1
+// Template ref names to: ref is the value of infrastructurev1.AnnotationTemplateRef, <name> or
+// <namespace>/<name>, the namespace defaulting to the Tinkerbell namespace. The Template itself
+// is not read, and need not exist any more: Tinkerbell replaces a Template by its Tasks, which
+// say in their annotations which Template they follow and which of its tasks they are.
+//
+// It returns ErrTemplateNotTranslated, recorded on the TinkerbellMachine, while there are no
+// such Tasks, and for a Template with a task that does not run on the machine.
+func (scope *machineReconcileScope) templateRefTasks(ref string) ([]infrastructurev1.MachineTask, error) {
+	namespace, name, found := strings.Cut(ref, "/")
+	if !found {
+		namespace, name = "", ref
+	}
+
+	key := types.NamespacedName{Name: name, Namespace: cmp.Or(namespace, scope.tinkerbellNamespace())}
+
+	list := &tinkv2.TaskList{}
+	if err := scope.tinkerbellClient.List(scope.ctx, list, client.InNamespace(key.Namespace)); err != nil {
+		return nil, fmt.Errorf("listing the Tasks of Template %s: %w", key, err)
+	}
+
+	notTranslated := func(format string, args ...any) error {
+		reason := fmt.Sprintf(format, args...)
+
+		scope.warnf(templateNotTranslatedReason, "Template %s, which the cluster's v1beta1 templateOverrideRef names: %s", key, reason)
+
+		return fmt.Errorf("%w: Template %s: %s", ErrTemplateNotTranslated, key, reason)
+	}
+
+	conv, names, err := conversion.TemplateFromTasks(key.Name, list.Items)
+
+	switch {
+	case err != nil:
+		return nil, notTranslated("%v", err)
+	case conv == nil:
+		return nil, notTranslated("no Task follows it; Tinkerbell translates a Template to Tasks, and says in the "+
+			"Template's %s annotation why it cannot", conversion.AnnotationTranslation)
+	}
+
+	tasks := make([]infrastructurev1.MachineTask, 0, len(conv.Tasks))
+
+	for i, task := range conv.Tasks {
+		if task.WorkerKey != machineWorkerKey {
+			return nil, notTranslated("its task %q does not run on the machine ({{.%s}})", task.Name, machineWorkerKey)
 		}
 
-		return tasks, sourceHardware
+		tasks = append(tasks, infrastructurev1.MachineTask{
+			Name:    task.Name,
+			TaskRef: &infrastructurev1.TaskRef{Name: names[i], Namespace: key.Namespace},
+		})
 	}
 
-	if _, ok := hw.Annotations[HardwareTemplateOverrideAnnotation]; ok {
-		return nil, ""
-	}
-
-	if cluster := scope.tinkerbellCluster.Spec; len(cluster.Tasks) > 0 {
-		return cluster.Tasks, sourceCluster
-	}
-
-	return nil, ""
+	return tasks, nil
 }
 
 // taskBootOptions returns the boot of each of tasks, index-aligned with them.
 //
 // When any entry sets bootOptions, every entry's are converted as written, and entries without get
 // none: what the user writes is what runs, as in a Tinkerbell v1alpha2 Workflow. Otherwise the
-// first entry gets the boot CAPT has always given a machine (defaultBootOptions).
+// first entry gets the machine's spec.bootOptions (machineBootOptions).
 func (scope *machineReconcileScope) taskBootOptions(hw *tinkv2.Hardware, tasks []infrastructurev1.MachineTask) ([]*tinkv2.Boot, error) {
 	options := make([]*tinkv2.Boot, len(tasks))
 
@@ -163,7 +212,7 @@ func (scope *machineReconcileScope) taskBootOptions(hw *tinkv2.Hardware, tasks [
 	}
 
 	if explicit {
-		if !equality.Semantic.DeepEqual(scope.tinkerbellMachine.Spec.BootOptions, infrastructurev1.BootOptions{}) {
+		if !scope.tinkerbellMachine.Spec.BootOptions.IsZero() {
 			scope.warnf(bootOptionsIgnoredReason,
 				"spec.bootOptions is ignored: the tasks entries set their own bootOptions")
 		}
@@ -180,12 +229,14 @@ func (scope *machineReconcileScope) taskBootOptions(hw *tinkv2.Hardware, tasks [
 		return options, nil
 	}
 
-	first, err := scope.defaultBootOptions(hw)
+	first, err := scope.machineBootOptions(hw)
 	if err != nil {
 		return nil, err
 	}
 
-	options[0] = first
+	if options[0], err = taskBoot(first); err != nil {
+		return nil, fmt.Errorf("spec.bootOptions: %w", err)
+	}
 
 	return options, nil
 }
@@ -208,29 +259,7 @@ func bootModesWithoutBMC(hw *tinkv2.Hardware, tasks []infrastructurev1.MachineTa
 	return names
 }
 
-// defaultBootOptions returns, as a v1alpha2 boot, the boot options CAPT gives a machine's Workflow
-// from spec.bootOptions: netboot toggled, plus the boot mode when the Hardware has a BMC.
-// They are those of the v1alpha1 Workflow CAPT has always built (newWorkflow), converted.
-func (scope *machineReconcileScope) defaultBootOptions(hw *tinkv2.Hardware) (*tinkv2.Boot, error) {
-	wf, err := scope.newWorkflow(hw)
-	if err != nil {
-		return nil, err
-	}
-
-	if templatedBootOptions(wf) {
-		scope.warnf(templatedCustombootConfigReason, "%s", ErrTemplatedCustombootConfig.Error())
-
-		return nil, ErrTemplatedCustombootConfig
-	}
-
-	if len(wf.Spec.Tasks) == 0 {
-		return nil, nil
-	}
-
-	return wf.Spec.Tasks[0].Boot, nil
-}
-
-// createTaskWorkflow creates the machine's inline Tasks and a native v1alpha2 Workflow that runs
+// createTaskWorkflow creates the machine's inline Tasks and a v1alpha2 Workflow that runs
 // tasks, in order, on hw. origin says where tasks came from (see taskSource).
 //
 // Nothing is created until everything the Workflow needs is known to be there: the referenced
@@ -462,22 +491,114 @@ func (scope *machineReconcileScope) inlineTaskName(task infrastructurev1.Machine
 }
 
 // inlineTask returns the Task CAPT creates for the machine from an inline tasks entry, named
-// inlineTaskName. Template paths that could not be rewritten to the current Tinkerbell shape are
-// recorded on the TinkerbellMachine; Tinkerbell reports the render failure they cause.
+// inlineTaskName.
 func (scope *machineReconcileScope) inlineTask(task infrastructurev1.MachineTask, prefix string) tinkv2.Task {
-	spec, problems := taskSpec(task.TaskInline)
-	if len(problems) > 0 {
-		scope.warnf(taskTemplatePathsReason, "tasks entry %q: template paths not rewritten to the current Tinkerbell shape: %s",
-			task.Name, strings.Join(problems, "; "))
-	}
-
 	return tinkv2.Task{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      scope.inlineTaskName(task, prefix),
 			Namespace: scope.tinkerbellNamespace(),
 		},
-		Spec: spec,
+		Spec: taskSpec(task.TaskInline),
 	}
+}
+
+// ownsResource reports whether obj carries this machine's ownership labels (see
+// setResourceOwnership), which CAPT sets on every Tinkerbell object it creates for a machine.
+func (scope *machineReconcileScope) ownsResource(obj client.Object) bool {
+	labels := obj.GetLabels()
+
+	return labels[LabelMachineName] == scope.tinkerbellMachine.Name &&
+		labels[LabelMachineNamespace] == scope.tinkerbellMachine.Namespace
+}
+
+// taskConflict returns why the machine cannot use tasks: a Task of one of their names exists that
+// is not the machine's.
+func (scope *machineReconcileScope) taskConflict(tasks []tinkv2.Task) (string, error) {
+	for i := range tasks {
+		key := client.ObjectKeyFromObject(&tasks[i])
+		existing := &tinkv2.Task{}
+
+		err := scope.tinkerbellClient.Get(scope.ctx, key, existing)
+
+		switch {
+		case apierrors.IsNotFound(err):
+			continue
+		case err != nil:
+			return "", fmt.Errorf("getting Task %s: %w", key, err)
+		case !scope.ownsResource(existing):
+			return fmt.Sprintf("Task %s already exists and does not belong to this machine", key), nil
+		}
+	}
+
+	return "", nil
+}
+
+// ensureTasks makes the machine's Tasks those given: it creates them, updates the ones it already
+// has to match (an earlier attempt may have left them), and deletes any other Task of the machine.
+func (scope *machineReconcileScope) ensureTasks(tasks []tinkv2.Task) error {
+	keep := make(map[string]bool, len(tasks))
+
+	for i := range tasks {
+		task := &tasks[i]
+		keep[task.Name] = true
+
+		existing := &tinkv2.Task{}
+
+		err := scope.tinkerbellClient.Get(scope.ctx, client.ObjectKeyFromObject(task), existing)
+
+		switch {
+		case apierrors.IsNotFound(err):
+			if err := scope.tinkerbellClient.Create(scope.ctx, task); err != nil {
+				return fmt.Errorf("creating Task %s/%s: %w", task.Namespace, task.Name, err)
+			}
+
+			continue
+		case err != nil:
+			return fmt.Errorf("getting Task %s/%s: %w", task.Namespace, task.Name, err)
+		case equality.Semantic.DeepEqual(existing.Spec, task.Spec) &&
+			equality.Semantic.DeepEqual(existing.Annotations, task.Annotations):
+			continue
+		}
+
+		existing.Spec = task.Spec
+		existing.Annotations = task.Annotations
+
+		if err := scope.tinkerbellClient.Update(scope.ctx, existing); err != nil {
+			return fmt.Errorf("updating Task %s/%s: %w", task.Namespace, task.Name, err)
+		}
+	}
+
+	return scope.removeTasks(keep)
+}
+
+// removeTasks deletes the machine's Tasks, except those named in keep.
+func (scope *machineReconcileScope) removeTasks(keep map[string]bool) error {
+	tasks := &tinkv2.TaskList{}
+
+	if err := scope.tinkerbellClient.List(scope.ctx, tasks,
+		client.InNamespace(scope.tinkerbellNamespace()),
+		client.MatchingLabels{
+			LabelMachineName:      scope.tinkerbellMachine.Name,
+			LabelMachineNamespace: scope.tinkerbellMachine.Namespace,
+		},
+	); err != nil {
+		return fmt.Errorf("listing Tasks of the machine: %w", err)
+	}
+
+	for i := range tasks.Items {
+		task := &tasks.Items[i]
+		if keep[task.Name] {
+			continue
+		}
+
+		scope.log.Info("Removing Task", "name", client.ObjectKeyFromObject(task))
+
+		if err := scope.tinkerbellClient.Delete(scope.ctx, task); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("removing Task %s/%s: %w", task.Namespace, task.Name, err)
+		}
+	}
+
+	return nil
 }
 
 // notRenderedMessage returns why Tinkerbell could not render wf, while it has not started and

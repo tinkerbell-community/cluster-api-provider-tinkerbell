@@ -13,7 +13,7 @@ and what CAPT does so that a move does not disturb machines.
   in the namespace.
 - **Check your IPAM pools.** An IP pool that no `Cluster` owns moves only if its CRD or the pool itself carries
   the `clusterctl.cluster.x-k8s.io/move` label. Without it the claims move and the pool stays behind.
-- **Stays:** Hardware, Workflows, Tasks, Templates and bmc Jobs. They belong to Tinkerbell, wherever it runs.
+- **Stays:** Hardware, Workflows, Tasks and bmc Jobs. They belong to Tinkerbell, wherever it runs.
   CAPT finds a machine's Workflows, Tasks and Jobs by name and by the labels
   `capt.tinkerbell.org/machine-name` and `capt.tinkerbell.org/machine-namespace`, so the moved machine finds
   them again, as long as the new management cluster reaches the same Tinkerbell (see
@@ -26,7 +26,7 @@ and what CAPT does so that a move does not disturb machines.
 ## Owner references and `block-move`
 
 When Tinkerbell runs in the management cluster and in the machine's own namespace, CAPT makes the
-`TinkerbellMachine` the controller owner of the Workflows, Tasks, Template and bmc Jobs it creates, so that the
+`TinkerbellMachine` the controller owner of the Workflows, Tasks and bmc Jobs it creates, so that the
 garbage collector removes them if the machine is force-removed. `clusterctl move` deletes the source
 `TinkerbellMachine` after stripping its finalizers; without more care the garbage collector would then delete
 all of those objects too, a Workflow that is still writing a disk included.
@@ -38,7 +38,7 @@ CAPT follows the clusterctl provider contract to prevent that:
 2. `clusterctl move` pauses the `Cluster` and waits for every `block-move` annotation to go.
 3. When the `Cluster` (or the machine) is paused, CAPT marks the machine with
    `capt.tinkerbell.org/ownership-released`, removes its owner references from the machine's Workflows,
-   Tasks, Template and bmc Jobs, and only then removes `block-move`. It lists those objects straight from the
+   Tasks and bmc Jobs, and only then removes `block-move`. It lists those objects straight from the
    API server, not from its cache, so one created just before the pause is not missed. The labels stay, so
    nothing loses track of the objects.
 4. If the `Cluster` is unpaused without a move, CAPT owns the objects again and sets `block-move` again.

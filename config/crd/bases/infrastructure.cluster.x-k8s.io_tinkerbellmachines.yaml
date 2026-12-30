@@ -954,50 +954,48 @@ spec:
                 type: object
               bootOptions:
                 description: |-
-                  BootOptions are options that control the booting of Hardware. They apply to a template,
-                  and to tasks whose entries set no bootOptions, where they go on the first entry.
+                  BootOptions are options that control the booting of Hardware. They apply when no entry
+                  of the tasks sets bootOptions of its own, and then go on the first entry.
                 properties:
                   bootMode:
-                    description: BootMode is the type of booting that will be done.
-                      One of "netboot", "isoboot", or "customboot".
+                    description: |-
+                      BootMode is the type of booting that will be done, through the Hardware's BMC. One of
+                      "netboot", "isoboot", or "customboot". It is ignored for Hardware without a BMC.
                     enum:
                     - netboot
                     - isoboot
-                    - iso
                     - customboot
                     type: string
-                  custombootConfig:
+                  customboot:
                     description: |-
-                      CustombootConfig is the configuration for the "customboot" boot mode.
-                      This allows users to define custom BMC Actions.
+                      Customboot is the configuration for the "customboot" boot mode: the BMC operations run
+                      before the first Task and after the last one succeeds.
                     properties:
-                      postActions:
+                      postOperations:
                         description: |-
-                          PostActions are the BMC Actions that will be run after all Workflow Actions have completed.
-                          In most cases these Actions should get a Machine into a state where it can be powered off or rebooted and remove any mounted virtual media.
-                          These Actions will be run only if the main Workflow Actions complete successfully.
+                          PostOperations are the BMC operations that will be run after all Task Actions have completed.
+                          In most cases these operations should get a machine into a state where it can be powered off or rebooted and remove any mounted virtual media.
+                          These operations will be run only if all the associated Task Actions complete successfully.
+                          A Tinkerbell Workflow task takes at most 32.
                         items:
                           description: |-
-                            Action represents the action to be performed.
-                            A single task can only perform one type of action.
-                            For example either PowerAction or OneTimeBootDeviceAction.
-                          maxProperties: 1
+                            BMCOperations defines the operations that can be performed against a BMC.
+                            Only a single field in the struct should be defined at any given time
+                            as only one operation can be performed at a time.
+                            For example either PowerAction or BootDevice.
                           properties:
                             bootDevice:
                               description: BootDevice is the device to set as the
                                 first boot device on the Machine.
                               properties:
-                                device:
-                                  description: |-
-                                    Device is the name of the device to set as the first boot device: a bmclib boot device, such as pxe,
-                                    disk, cdrom, usb, usb_cdrom, uefi_http or bios. To boot virtual media, use the device the BMC
-                                    presents it as, for example usb_cdrom on some Supermicro, usb on NVIDIA's OpenBMC (GB200) and cdrom
-                                    where it is an optical device.
-                                  type: string
                                 efiBoot:
                                   description: EFIBoot indicates whether the boot
                                     device should be set to efiboot mode.
                                   type: boolean
+                                name:
+                                  description: Name is the name of the device to set
+                                    as the first boot device.
+                                  type: string
                                 persistent:
                                   description: Persistent indicates whether the boot
                                     device should be set persistently as the first
@@ -1042,54 +1040,32 @@ spec:
                                     (false) legacy PXE boot capability.
                                   type: boolean
                               type: object
-                            oneTimeBootDeviceAction:
-                              description: |-
-                                OneTimeBootDeviceAction represents a baseboard management one time set boot device operation.
-
-                                Deprecated: This field is deprecated and will be removed in a future release. Use bootDevice instead.
-                              properties:
-                                device:
-                                  description: |-
-                                    Devices represents the boot devices, in order for setting one time boot.
-                                    Currently only the first device in the slice is used to set one time boot.
-                                  items:
-                                    description: BootDevice represents boot device
-                                      of the Machine.
-                                    type: string
-                                  type: array
-                                efiBoot:
-                                  description: EFIBoot instructs the machine to use
-                                    EFI boot.
-                                  type: boolean
-                              required:
-                              - device
-                              type: object
                             powerAction:
+                              allOf:
+                              - enum:
+                                - "on"
+                                - "off"
+                                - soft
+                                - status
+                                - cycle
+                                - reset
+                              - enum:
+                                - "on"
+                                - "off"
+                                - soft
+                                - status
+                                - cycle
+                                - reset
                               description: PowerAction represents a baseboard management
                                 power operation.
-                              enum:
-                              - "on"
-                              - "off"
-                              - soft
-                              - status
-                              - cycle
-                              - reset
                               type: string
                             secureBoot:
                               description: |-
-                                SecureBoot represents a UEFI Secure Boot operation: enabling or disabling Secure Boot,
-                                resetting its key databases, or importing a certificate into one.
+                                SecureBoot changes the machine's UEFI Secure Boot: turns it on or off, chooses the key
+                                policy, resets keys, or imports a certificate.
                               maxProperties: 1
                               minProperties: 1
                               properties:
-                                allowCustomKeys:
-                                  description: |-
-                                    AllowCustomKeys enables (true) or disables (false) the platform's out-of-band acceptance
-                                    of custom UEFI Secure Boot keys. This is distinct from enabling Secure Boot itself and
-                                    from the standardized Setup/Audit/User/Deployed platform mode: it only gates whether a key
-                                    store change made through the BMC will be accepted. Not every BMC supports it; the Task
-                                    fails with the provider's error if the BMC doesn't.
-                                  type: boolean
                                 certificateImport:
                                   description: CertificateImport imports a certificate
                                     into a single Secure Boot key database.
@@ -1097,9 +1073,7 @@ spec:
                                     certificatePEMConfigMapRef:
                                       description: |-
                                         CertificatePEMConfigMapRef references the key of a ConfigMap, in the namespace of the
-                                        Workflow, Job or Task, that holds the PEM-encoded certificate to import. A certificate
-                                        isn't secret, but is typically too large and too reused across Workflows to inline
-                                        directly into an Action.
+                                        machine's Workflow, that holds the PEM-encoded certificate to import.
                                       properties:
                                         key:
                                           description: Key within the ConfigMap's
@@ -1127,45 +1101,38 @@ spec:
                                   - certificatePEMConfigMapRef
                                   - database
                                   type: object
-                                databaseResetKeys:
-                                  description: DatabaseResetKeys resets a single Secure
-                                    Boot key database.
+                                enabled:
+                                  description: Enabled turns UEFI Secure Boot on (true)
+                                    or off (false).
+                                  type: boolean
+                                policy:
+                                  description: |-
+                                    Policy is which Secure Boot keys the platform uses: Standard uses the platform's default
+                                    keys, Custom lets the keys be changed through the BMC. This is distinct from enabling
+                                    Secure Boot itself and from the standardized Setup/Audit/User/Deployed platform mode. Not
+                                    every BMC supports it; the operation fails with the BMC's error if it doesn't.
+                                  enum:
+                                  - Standard
+                                  - Custom
+                                  type: string
+                                resetKeys:
+                                  description: ResetKeys resets or deletes Secure
+                                    Boot keys, in all key databases or in one.
                                   properties:
                                     database:
                                       description: |-
-                                        Database is the UEFI Secure Boot key database to reset. PK is not offered; use the
-                                        secureBoot resetKeys operation with DeletePK to clear it.
+                                        Database is the UEFI Secure Boot key database to reset. Unset means every database, PK
+                                        included. PK is not offered; use DeletePK, without a database, to clear it.
                                       enum:
-                                      - db
                                       - KEK
+                                      - db
                                       - dbx
                                       type: string
                                     resetType:
                                       description: |-
-                                        ResetType is the type of key reset to perform: ResetAllKeysToDefault restores the
-                                        database to its platform default, DeleteAllKeys empties it.
-                                      enum:
-                                      - ResetAllKeysToDefault
-                                      - DeleteAllKeys
-                                      type: string
-                                  required:
-                                  - database
-                                  - resetType
-                                  type: object
-                                enable:
-                                  description: Enable enables (true) or disables (false)
-                                    UEFI Secure Boot.
-                                  type: boolean
-                                resetKeys:
-                                  description: |-
-                                    ResetKeys resets the Secure Boot key databases as a whole, PK included, as opposed to
-                                    DatabaseResetKeys which targets a single database other than PK.
-                                  properties:
-                                    resetType:
-                                      description: |-
-                                        ResetType is the type of key reset to perform: ResetAllKeysToDefault restores every
-                                        database to its platform default, DeleteAllKeys empties every database including PK, and
-                                        DeletePK empties only PK. DeleteAllKeys and DeletePK both put the firmware in Setup Mode.
+                                        ResetType is the type of key reset: ResetAllKeysToDefault restores the keys to their
+                                        platform defaults, DeleteAllKeys deletes them, and DeletePK deletes only PK. DeleteAllKeys
+                                        on every database and DeletePK both put the firmware in Setup Mode.
                                       enum:
                                       - ResetAllKeysToDefault
                                       - DeleteAllKeys
@@ -1174,7 +1141,18 @@ spec:
                                   required:
                                   - resetType
                                   type: object
+                                  x-kubernetes-validations:
+                                  - message: DeletePK can't be used with a database;
+                                      it applies to PK only
+                                    rule: '!has(self.database) || self.resetType !=
+                                      ''DeletePK'''
                               type: object
+                            timeoutSeconds:
+                              description: |-
+                                TimeoutSeconds defines the maximum time in seconds the Operation is allowed to run.
+                                If not defined, the default from the runtime is used.
+                              format: int64
+                              type: integer
                             virtualMediaAction:
                               description: VirtualMediaAction represents a baseboard
                                 management virtual media insert/eject.
@@ -1192,33 +1170,39 @@ spec:
                               - kind
                               type: object
                           type: object
+                          x-kubernetes-validations:
+                          - message: only one of powerAction, bootDevice, virtualMediaAction,
+                              networkBootConfig, or secureBoot can be specified
+                            rule: '(has(self.powerAction) ? 1 : 0) + (has(self.bootDevice)
+                              ? 1 : 0) + (has(self.virtualMediaAction) ? 1 : 0) +
+                              (has(self.networkBootConfig) ? 1 : 0) + (has(self.secureBoot)
+                              ? 1 : 0) == 1'
+                        maxItems: 32
                         type: array
-                      preparingActions:
+                      preOperations:
                         description: |-
-                          PreparingActions are the BMC Actions that will be run before any Workflow Actions.
-                          In most cases these Actions should get a Machine into a state where a Tink Agent is running.
+                          PreOperations are the BMC operations that will be run before any Task Actions.
+                          In most cases these operations should get a machine into a state where a Tink Agent is running.
+                          A Tinkerbell Workflow task takes at most 32.
                         items:
                           description: |-
-                            Action represents the action to be performed.
-                            A single task can only perform one type of action.
-                            For example either PowerAction or OneTimeBootDeviceAction.
-                          maxProperties: 1
+                            BMCOperations defines the operations that can be performed against a BMC.
+                            Only a single field in the struct should be defined at any given time
+                            as only one operation can be performed at a time.
+                            For example either PowerAction or BootDevice.
                           properties:
                             bootDevice:
                               description: BootDevice is the device to set as the
                                 first boot device on the Machine.
                               properties:
-                                device:
-                                  description: |-
-                                    Device is the name of the device to set as the first boot device: a bmclib boot device, such as pxe,
-                                    disk, cdrom, usb, usb_cdrom, uefi_http or bios. To boot virtual media, use the device the BMC
-                                    presents it as, for example usb_cdrom on some Supermicro, usb on NVIDIA's OpenBMC (GB200) and cdrom
-                                    where it is an optical device.
-                                  type: string
                                 efiBoot:
                                   description: EFIBoot indicates whether the boot
                                     device should be set to efiboot mode.
                                   type: boolean
+                                name:
+                                  description: Name is the name of the device to set
+                                    as the first boot device.
+                                  type: string
                                 persistent:
                                   description: Persistent indicates whether the boot
                                     device should be set persistently as the first
@@ -1263,54 +1247,32 @@ spec:
                                     (false) legacy PXE boot capability.
                                   type: boolean
                               type: object
-                            oneTimeBootDeviceAction:
-                              description: |-
-                                OneTimeBootDeviceAction represents a baseboard management one time set boot device operation.
-
-                                Deprecated: This field is deprecated and will be removed in a future release. Use bootDevice instead.
-                              properties:
-                                device:
-                                  description: |-
-                                    Devices represents the boot devices, in order for setting one time boot.
-                                    Currently only the first device in the slice is used to set one time boot.
-                                  items:
-                                    description: BootDevice represents boot device
-                                      of the Machine.
-                                    type: string
-                                  type: array
-                                efiBoot:
-                                  description: EFIBoot instructs the machine to use
-                                    EFI boot.
-                                  type: boolean
-                              required:
-                              - device
-                              type: object
                             powerAction:
+                              allOf:
+                              - enum:
+                                - "on"
+                                - "off"
+                                - soft
+                                - status
+                                - cycle
+                                - reset
+                              - enum:
+                                - "on"
+                                - "off"
+                                - soft
+                                - status
+                                - cycle
+                                - reset
                               description: PowerAction represents a baseboard management
                                 power operation.
-                              enum:
-                              - "on"
-                              - "off"
-                              - soft
-                              - status
-                              - cycle
-                              - reset
                               type: string
                             secureBoot:
                               description: |-
-                                SecureBoot represents a UEFI Secure Boot operation: enabling or disabling Secure Boot,
-                                resetting its key databases, or importing a certificate into one.
+                                SecureBoot changes the machine's UEFI Secure Boot: turns it on or off, chooses the key
+                                policy, resets keys, or imports a certificate.
                               maxProperties: 1
                               minProperties: 1
                               properties:
-                                allowCustomKeys:
-                                  description: |-
-                                    AllowCustomKeys enables (true) or disables (false) the platform's out-of-band acceptance
-                                    of custom UEFI Secure Boot keys. This is distinct from enabling Secure Boot itself and
-                                    from the standardized Setup/Audit/User/Deployed platform mode: it only gates whether a key
-                                    store change made through the BMC will be accepted. Not every BMC supports it; the Task
-                                    fails with the provider's error if the BMC doesn't.
-                                  type: boolean
                                 certificateImport:
                                   description: CertificateImport imports a certificate
                                     into a single Secure Boot key database.
@@ -1318,9 +1280,7 @@ spec:
                                     certificatePEMConfigMapRef:
                                       description: |-
                                         CertificatePEMConfigMapRef references the key of a ConfigMap, in the namespace of the
-                                        Workflow, Job or Task, that holds the PEM-encoded certificate to import. A certificate
-                                        isn't secret, but is typically too large and too reused across Workflows to inline
-                                        directly into an Action.
+                                        machine's Workflow, that holds the PEM-encoded certificate to import.
                                       properties:
                                         key:
                                           description: Key within the ConfigMap's
@@ -1348,45 +1308,38 @@ spec:
                                   - certificatePEMConfigMapRef
                                   - database
                                   type: object
-                                databaseResetKeys:
-                                  description: DatabaseResetKeys resets a single Secure
-                                    Boot key database.
+                                enabled:
+                                  description: Enabled turns UEFI Secure Boot on (true)
+                                    or off (false).
+                                  type: boolean
+                                policy:
+                                  description: |-
+                                    Policy is which Secure Boot keys the platform uses: Standard uses the platform's default
+                                    keys, Custom lets the keys be changed through the BMC. This is distinct from enabling
+                                    Secure Boot itself and from the standardized Setup/Audit/User/Deployed platform mode. Not
+                                    every BMC supports it; the operation fails with the BMC's error if it doesn't.
+                                  enum:
+                                  - Standard
+                                  - Custom
+                                  type: string
+                                resetKeys:
+                                  description: ResetKeys resets or deletes Secure
+                                    Boot keys, in all key databases or in one.
                                   properties:
                                     database:
                                       description: |-
-                                        Database is the UEFI Secure Boot key database to reset. PK is not offered; use the
-                                        secureBoot resetKeys operation with DeletePK to clear it.
+                                        Database is the UEFI Secure Boot key database to reset. Unset means every database, PK
+                                        included. PK is not offered; use DeletePK, without a database, to clear it.
                                       enum:
-                                      - db
                                       - KEK
+                                      - db
                                       - dbx
                                       type: string
                                     resetType:
                                       description: |-
-                                        ResetType is the type of key reset to perform: ResetAllKeysToDefault restores the
-                                        database to its platform default, DeleteAllKeys empties it.
-                                      enum:
-                                      - ResetAllKeysToDefault
-                                      - DeleteAllKeys
-                                      type: string
-                                  required:
-                                  - database
-                                  - resetType
-                                  type: object
-                                enable:
-                                  description: Enable enables (true) or disables (false)
-                                    UEFI Secure Boot.
-                                  type: boolean
-                                resetKeys:
-                                  description: |-
-                                    ResetKeys resets the Secure Boot key databases as a whole, PK included, as opposed to
-                                    DatabaseResetKeys which targets a single database other than PK.
-                                  properties:
-                                    resetType:
-                                      description: |-
-                                        ResetType is the type of key reset to perform: ResetAllKeysToDefault restores every
-                                        database to its platform default, DeleteAllKeys empties every database including PK, and
-                                        DeletePK empties only PK. DeleteAllKeys and DeletePK both put the firmware in Setup Mode.
+                                        ResetType is the type of key reset: ResetAllKeysToDefault restores the keys to their
+                                        platform defaults, DeleteAllKeys deletes them, and DeletePK deletes only PK. DeleteAllKeys
+                                        on every database and DeletePK both put the firmware in Setup Mode.
                                       enum:
                                       - ResetAllKeysToDefault
                                       - DeleteAllKeys
@@ -1395,7 +1348,18 @@ spec:
                                   required:
                                   - resetType
                                   type: object
+                                  x-kubernetes-validations:
+                                  - message: DeletePK can't be used with a database;
+                                      it applies to PK only
+                                    rule: '!has(self.database) || self.resetType !=
+                                      ''DeletePK'''
                               type: object
+                            timeoutSeconds:
+                              description: |-
+                                TimeoutSeconds defines the maximum time in seconds the Operation is allowed to run.
+                                If not defined, the default from the runtime is used.
+                              format: int64
+                              type: integer
                             virtualMediaAction:
                               description: VirtualMediaAction represents a baseboard
                                 management virtual media insert/eject.
@@ -1413,12 +1377,20 @@ spec:
                               - kind
                               type: object
                           type: object
+                          x-kubernetes-validations:
+                          - message: only one of powerAction, bootDevice, virtualMediaAction,
+                              networkBootConfig, or secureBoot can be specified
+                            rule: '(has(self.powerAction) ? 1 : 0) + (has(self.bootDevice)
+                              ? 1 : 0) + (has(self.virtualMediaAction) ? 1 : 0) +
+                              (has(self.networkBootConfig) ? 1 : 0) + (has(self.secureBoot)
+                              ? 1 : 0) == 1'
+                        maxItems: 32
                         type: array
                     type: object
                   isoURL:
                     description: |-
                       ISOURL is the URL of the ISO that will be one-time booted.
-                      A HardwareRef that contains a spec.BmcRef must be provided.
+                      The Hardware must have a BMC.
 
                       The format of the ISOURL must be http://$IP:$Port/iso/hook.iso
                       The name of the ISO file must have the .iso extension, but the name can be anything.
@@ -1434,6 +1406,10 @@ spec:
                     format: uri
                     type: string
                 type: object
+                x-kubernetes-validations:
+                - message: customboot needs bootMode customboot
+                  rule: '!has(self.customboot) || (has(self.bootMode) && self.bootMode
+                    == ''customboot'')'
               deprovision:
                 description: |-
                   Deprovision is run on the Hardware when the machine is deleted, before it is powered off
@@ -1476,6 +1452,7 @@ spec:
                                     PostOperations are the BMC operations that will be run after all Task Actions have completed.
                                     In most cases these operations should get a machine into a state where it can be powered off or rebooted and remove any mounted virtual media.
                                     These operations will be run only if all the associated Task Actions complete successfully.
+                                    A Tinkerbell Workflow task takes at most 32.
                                   items:
                                     description: |-
                                       BMCOperations defines the operations that can be performed against a BMC.
@@ -1561,6 +1538,97 @@ spec:
                                         description: PowerAction represents a baseboard
                                           management power operation.
                                         type: string
+                                      secureBoot:
+                                        description: |-
+                                          SecureBoot changes the machine's UEFI Secure Boot: turns it on or off, chooses the key
+                                          policy, resets keys, or imports a certificate.
+                                        maxProperties: 1
+                                        minProperties: 1
+                                        properties:
+                                          certificateImport:
+                                            description: CertificateImport imports
+                                              a certificate into a single Secure Boot
+                                              key database.
+                                            properties:
+                                              certificatePEMConfigMapRef:
+                                                description: |-
+                                                  CertificatePEMConfigMapRef references the key of a ConfigMap, in the namespace of the
+                                                  machine's Workflow, that holds the PEM-encoded certificate to import.
+                                                properties:
+                                                  key:
+                                                    description: Key within the ConfigMap's
+                                                      data.
+                                                    minLength: 1
+                                                    type: string
+                                                  name:
+                                                    description: Name of the ConfigMap.
+                                                    minLength: 1
+                                                    type: string
+                                                required:
+                                                - key
+                                                - name
+                                                type: object
+                                              database:
+                                                description: Database is the UEFI
+                                                  Secure Boot key database to import
+                                                  the certificate into.
+                                                enum:
+                                                - PK
+                                                - KEK
+                                                - db
+                                                - dbx
+                                                type: string
+                                            required:
+                                            - certificatePEMConfigMapRef
+                                            - database
+                                            type: object
+                                          enabled:
+                                            description: Enabled turns UEFI Secure
+                                              Boot on (true) or off (false).
+                                            type: boolean
+                                          policy:
+                                            description: |-
+                                              Policy is which Secure Boot keys the platform uses: Standard uses the platform's default
+                                              keys, Custom lets the keys be changed through the BMC. This is distinct from enabling
+                                              Secure Boot itself and from the standardized Setup/Audit/User/Deployed platform mode. Not
+                                              every BMC supports it; the operation fails with the BMC's error if it doesn't.
+                                            enum:
+                                            - Standard
+                                            - Custom
+                                            type: string
+                                          resetKeys:
+                                            description: ResetKeys resets or deletes
+                                              Secure Boot keys, in all key databases
+                                              or in one.
+                                            properties:
+                                              database:
+                                                description: |-
+                                                  Database is the UEFI Secure Boot key database to reset. Unset means every database, PK
+                                                  included. PK is not offered; use DeletePK, without a database, to clear it.
+                                                enum:
+                                                - KEK
+                                                - db
+                                                - dbx
+                                                type: string
+                                              resetType:
+                                                description: |-
+                                                  ResetType is the type of key reset: ResetAllKeysToDefault restores the keys to their
+                                                  platform defaults, DeleteAllKeys deletes them, and DeletePK deletes only PK. DeleteAllKeys
+                                                  on every database and DeletePK both put the firmware in Setup Mode.
+                                                enum:
+                                                - ResetAllKeysToDefault
+                                                - DeleteAllKeys
+                                                - DeletePK
+                                                type: string
+                                            required:
+                                            - resetType
+                                            type: object
+                                            x-kubernetes-validations:
+                                            - message: DeletePK can't be used with
+                                                a database; it applies to PK only
+                                              rule: '!has(self.database) || self.resetType
+                                                != ''DeletePK'''
+                                        type: object
                                       timeoutSeconds:
                                         description: |-
                                           TimeoutSeconds defines the maximum time in seconds the Operation is allowed to run.
@@ -1586,17 +1654,19 @@ spec:
                                     type: object
                                     x-kubernetes-validations:
                                     - message: only one of powerAction, bootDevice,
-                                        virtualMediaAction, or networkBootConfig can
-                                        be specified
+                                        virtualMediaAction, networkBootConfig, or
+                                        secureBoot can be specified
                                       rule: '(has(self.powerAction) ? 1 : 0) + (has(self.bootDevice)
                                         ? 1 : 0) + (has(self.virtualMediaAction) ?
                                         1 : 0) + (has(self.networkBootConfig) ? 1
-                                        : 0) == 1'
+                                        : 0) + (has(self.secureBoot) ? 1 : 0) == 1'
+                                  maxItems: 32
                                   type: array
                                 preOperations:
                                   description: |-
                                     PreOperations are the BMC operations that will be run before any Task Actions.
                                     In most cases these operations should get a machine into a state where a Tink Agent is running.
+                                    A Tinkerbell Workflow task takes at most 32.
                                   items:
                                     description: |-
                                       BMCOperations defines the operations that can be performed against a BMC.
@@ -1682,6 +1752,97 @@ spec:
                                         description: PowerAction represents a baseboard
                                           management power operation.
                                         type: string
+                                      secureBoot:
+                                        description: |-
+                                          SecureBoot changes the machine's UEFI Secure Boot: turns it on or off, chooses the key
+                                          policy, resets keys, or imports a certificate.
+                                        maxProperties: 1
+                                        minProperties: 1
+                                        properties:
+                                          certificateImport:
+                                            description: CertificateImport imports
+                                              a certificate into a single Secure Boot
+                                              key database.
+                                            properties:
+                                              certificatePEMConfigMapRef:
+                                                description: |-
+                                                  CertificatePEMConfigMapRef references the key of a ConfigMap, in the namespace of the
+                                                  machine's Workflow, that holds the PEM-encoded certificate to import.
+                                                properties:
+                                                  key:
+                                                    description: Key within the ConfigMap's
+                                                      data.
+                                                    minLength: 1
+                                                    type: string
+                                                  name:
+                                                    description: Name of the ConfigMap.
+                                                    minLength: 1
+                                                    type: string
+                                                required:
+                                                - key
+                                                - name
+                                                type: object
+                                              database:
+                                                description: Database is the UEFI
+                                                  Secure Boot key database to import
+                                                  the certificate into.
+                                                enum:
+                                                - PK
+                                                - KEK
+                                                - db
+                                                - dbx
+                                                type: string
+                                            required:
+                                            - certificatePEMConfigMapRef
+                                            - database
+                                            type: object
+                                          enabled:
+                                            description: Enabled turns UEFI Secure
+                                              Boot on (true) or off (false).
+                                            type: boolean
+                                          policy:
+                                            description: |-
+                                              Policy is which Secure Boot keys the platform uses: Standard uses the platform's default
+                                              keys, Custom lets the keys be changed through the BMC. This is distinct from enabling
+                                              Secure Boot itself and from the standardized Setup/Audit/User/Deployed platform mode. Not
+                                              every BMC supports it; the operation fails with the BMC's error if it doesn't.
+                                            enum:
+                                            - Standard
+                                            - Custom
+                                            type: string
+                                          resetKeys:
+                                            description: ResetKeys resets or deletes
+                                              Secure Boot keys, in all key databases
+                                              or in one.
+                                            properties:
+                                              database:
+                                                description: |-
+                                                  Database is the UEFI Secure Boot key database to reset. Unset means every database, PK
+                                                  included. PK is not offered; use DeletePK, without a database, to clear it.
+                                                enum:
+                                                - KEK
+                                                - db
+                                                - dbx
+                                                type: string
+                                              resetType:
+                                                description: |-
+                                                  ResetType is the type of key reset: ResetAllKeysToDefault restores the keys to their
+                                                  platform defaults, DeleteAllKeys deletes them, and DeletePK deletes only PK. DeleteAllKeys
+                                                  on every database and DeletePK both put the firmware in Setup Mode.
+                                                enum:
+                                                - ResetAllKeysToDefault
+                                                - DeleteAllKeys
+                                                - DeletePK
+                                                type: string
+                                            required:
+                                            - resetType
+                                            type: object
+                                            x-kubernetes-validations:
+                                            - message: DeletePK can't be used with
+                                                a database; it applies to PK only
+                                              rule: '!has(self.database) || self.resetType
+                                                != ''DeletePK'''
+                                        type: object
                                       timeoutSeconds:
                                         description: |-
                                           TimeoutSeconds defines the maximum time in seconds the Operation is allowed to run.
@@ -1707,12 +1868,13 @@ spec:
                                     type: object
                                     x-kubernetes-validations:
                                     - message: only one of powerAction, bootDevice,
-                                        virtualMediaAction, or networkBootConfig can
-                                        be specified
+                                        virtualMediaAction, networkBootConfig, or
+                                        secureBoot can be specified
                                       rule: '(has(self.powerAction) ? 1 : 0) + (has(self.bootDevice)
                                         ? 1 : 0) + (has(self.virtualMediaAction) ?
                                         1 : 0) + (has(self.networkBootConfig) ? 1
-                                        : 0) == 1'
+                                        : 0) + (has(self.secureBoot) ? 1 : 0) == 1'
+                                  maxItems: 32
                                   type: array
                               type: object
                             isoURL:
@@ -2181,8 +2343,7 @@ spec:
                   the Workflow's spec, such as vars, can read the objects they name as
                   {{ .references.<key> }}. CAPT renders each reference's name and namespace as Go templates
                   with the machine's variables (see WorkflowReference) when it creates the Workflow. Each
-                  must resolve into the machine's namespace. They apply only to a machine provisioned from
-                  tasks.
+                  must resolve into the machine's namespace.
                 maxProperties: 16
                 type: object
               reuseInstalledImage:
@@ -2196,14 +2357,14 @@ spec:
                   Hardware must have a BMC, and the machine the address the previous one had. In every
                   other case the machine is provisioned as usual.
 
-                  No Workflow runs for a reused disk, so nothing the Tasks or the template do beyond
-                  installing the image is repeated.
+                  No Workflow runs for a reused disk, so nothing the Tasks do beyond installing the image
+                  is repeated.
                 type: boolean
               tasks:
                 description: |-
                   Tasks are the Tinkerbell v1alpha2 Tasks run in order to provision this machine, each
                   given inline or by reference. Takes precedence over hardware annotations and the
-                  cluster's tasks or template. Mutually exclusive with TemplateInline and TemplateRef.
+                  cluster's tasks.
                 items:
                   description: |-
                     MachineTask is one Task the machine's Workflow runs, given inline or by reference, with the
@@ -2236,6 +2397,7 @@ spec:
                                 PostOperations are the BMC operations that will be run after all Task Actions have completed.
                                 In most cases these operations should get a machine into a state where it can be powered off or rebooted and remove any mounted virtual media.
                                 These operations will be run only if all the associated Task Actions complete successfully.
+                                A Tinkerbell Workflow task takes at most 32.
                               items:
                                 description: |-
                                   BMCOperations defines the operations that can be performed against a BMC.
@@ -2318,6 +2480,95 @@ spec:
                                     description: PowerAction represents a baseboard
                                       management power operation.
                                     type: string
+                                  secureBoot:
+                                    description: |-
+                                      SecureBoot changes the machine's UEFI Secure Boot: turns it on or off, chooses the key
+                                      policy, resets keys, or imports a certificate.
+                                    maxProperties: 1
+                                    minProperties: 1
+                                    properties:
+                                      certificateImport:
+                                        description: CertificateImport imports a certificate
+                                          into a single Secure Boot key database.
+                                        properties:
+                                          certificatePEMConfigMapRef:
+                                            description: |-
+                                              CertificatePEMConfigMapRef references the key of a ConfigMap, in the namespace of the
+                                              machine's Workflow, that holds the PEM-encoded certificate to import.
+                                            properties:
+                                              key:
+                                                description: Key within the ConfigMap's
+                                                  data.
+                                                minLength: 1
+                                                type: string
+                                              name:
+                                                description: Name of the ConfigMap.
+                                                minLength: 1
+                                                type: string
+                                            required:
+                                            - key
+                                            - name
+                                            type: object
+                                          database:
+                                            description: Database is the UEFI Secure
+                                              Boot key database to import the certificate
+                                              into.
+                                            enum:
+                                            - PK
+                                            - KEK
+                                            - db
+                                            - dbx
+                                            type: string
+                                        required:
+                                        - certificatePEMConfigMapRef
+                                        - database
+                                        type: object
+                                      enabled:
+                                        description: Enabled turns UEFI Secure Boot
+                                          on (true) or off (false).
+                                        type: boolean
+                                      policy:
+                                        description: |-
+                                          Policy is which Secure Boot keys the platform uses: Standard uses the platform's default
+                                          keys, Custom lets the keys be changed through the BMC. This is distinct from enabling
+                                          Secure Boot itself and from the standardized Setup/Audit/User/Deployed platform mode. Not
+                                          every BMC supports it; the operation fails with the BMC's error if it doesn't.
+                                        enum:
+                                        - Standard
+                                        - Custom
+                                        type: string
+                                      resetKeys:
+                                        description: ResetKeys resets or deletes Secure
+                                          Boot keys, in all key databases or in one.
+                                        properties:
+                                          database:
+                                            description: |-
+                                              Database is the UEFI Secure Boot key database to reset. Unset means every database, PK
+                                              included. PK is not offered; use DeletePK, without a database, to clear it.
+                                            enum:
+                                            - KEK
+                                            - db
+                                            - dbx
+                                            type: string
+                                          resetType:
+                                            description: |-
+                                              ResetType is the type of key reset: ResetAllKeysToDefault restores the keys to their
+                                              platform defaults, DeleteAllKeys deletes them, and DeletePK deletes only PK. DeleteAllKeys
+                                              on every database and DeletePK both put the firmware in Setup Mode.
+                                            enum:
+                                            - ResetAllKeysToDefault
+                                            - DeleteAllKeys
+                                            - DeletePK
+                                            type: string
+                                        required:
+                                        - resetType
+                                        type: object
+                                        x-kubernetes-validations:
+                                        - message: DeletePK can't be used with a database;
+                                            it applies to PK only
+                                          rule: '!has(self.database) || self.resetType
+                                            != ''DeletePK'''
+                                    type: object
                                   timeoutSeconds:
                                     description: |-
                                       TimeoutSeconds defines the maximum time in seconds the Operation is allowed to run.
@@ -2343,16 +2594,18 @@ spec:
                                 type: object
                                 x-kubernetes-validations:
                                 - message: only one of powerAction, bootDevice, virtualMediaAction,
-                                    or networkBootConfig can be specified
+                                    networkBootConfig, or secureBoot can be specified
                                   rule: '(has(self.powerAction) ? 1 : 0) + (has(self.bootDevice)
                                     ? 1 : 0) + (has(self.virtualMediaAction) ? 1 :
-                                    0) + (has(self.networkBootConfig) ? 1 : 0) ==
-                                    1'
+                                    0) + (has(self.networkBootConfig) ? 1 : 0) + (has(self.secureBoot)
+                                    ? 1 : 0) == 1'
+                              maxItems: 32
                               type: array
                             preOperations:
                               description: |-
                                 PreOperations are the BMC operations that will be run before any Task Actions.
                                 In most cases these operations should get a machine into a state where a Tink Agent is running.
+                                A Tinkerbell Workflow task takes at most 32.
                               items:
                                 description: |-
                                   BMCOperations defines the operations that can be performed against a BMC.
@@ -2435,6 +2688,95 @@ spec:
                                     description: PowerAction represents a baseboard
                                       management power operation.
                                     type: string
+                                  secureBoot:
+                                    description: |-
+                                      SecureBoot changes the machine's UEFI Secure Boot: turns it on or off, chooses the key
+                                      policy, resets keys, or imports a certificate.
+                                    maxProperties: 1
+                                    minProperties: 1
+                                    properties:
+                                      certificateImport:
+                                        description: CertificateImport imports a certificate
+                                          into a single Secure Boot key database.
+                                        properties:
+                                          certificatePEMConfigMapRef:
+                                            description: |-
+                                              CertificatePEMConfigMapRef references the key of a ConfigMap, in the namespace of the
+                                              machine's Workflow, that holds the PEM-encoded certificate to import.
+                                            properties:
+                                              key:
+                                                description: Key within the ConfigMap's
+                                                  data.
+                                                minLength: 1
+                                                type: string
+                                              name:
+                                                description: Name of the ConfigMap.
+                                                minLength: 1
+                                                type: string
+                                            required:
+                                            - key
+                                            - name
+                                            type: object
+                                          database:
+                                            description: Database is the UEFI Secure
+                                              Boot key database to import the certificate
+                                              into.
+                                            enum:
+                                            - PK
+                                            - KEK
+                                            - db
+                                            - dbx
+                                            type: string
+                                        required:
+                                        - certificatePEMConfigMapRef
+                                        - database
+                                        type: object
+                                      enabled:
+                                        description: Enabled turns UEFI Secure Boot
+                                          on (true) or off (false).
+                                        type: boolean
+                                      policy:
+                                        description: |-
+                                          Policy is which Secure Boot keys the platform uses: Standard uses the platform's default
+                                          keys, Custom lets the keys be changed through the BMC. This is distinct from enabling
+                                          Secure Boot itself and from the standardized Setup/Audit/User/Deployed platform mode. Not
+                                          every BMC supports it; the operation fails with the BMC's error if it doesn't.
+                                        enum:
+                                        - Standard
+                                        - Custom
+                                        type: string
+                                      resetKeys:
+                                        description: ResetKeys resets or deletes Secure
+                                          Boot keys, in all key databases or in one.
+                                        properties:
+                                          database:
+                                            description: |-
+                                              Database is the UEFI Secure Boot key database to reset. Unset means every database, PK
+                                              included. PK is not offered; use DeletePK, without a database, to clear it.
+                                            enum:
+                                            - KEK
+                                            - db
+                                            - dbx
+                                            type: string
+                                          resetType:
+                                            description: |-
+                                              ResetType is the type of key reset: ResetAllKeysToDefault restores the keys to their
+                                              platform defaults, DeleteAllKeys deletes them, and DeletePK deletes only PK. DeleteAllKeys
+                                              on every database and DeletePK both put the firmware in Setup Mode.
+                                            enum:
+                                            - ResetAllKeysToDefault
+                                            - DeleteAllKeys
+                                            - DeletePK
+                                            type: string
+                                        required:
+                                        - resetType
+                                        type: object
+                                        x-kubernetes-validations:
+                                        - message: DeletePK can't be used with a database;
+                                            it applies to PK only
+                                          rule: '!has(self.database) || self.resetType
+                                            != ''DeletePK'''
+                                    type: object
                                   timeoutSeconds:
                                     description: |-
                                       TimeoutSeconds defines the maximum time in seconds the Operation is allowed to run.
@@ -2460,11 +2802,12 @@ spec:
                                 type: object
                                 x-kubernetes-validations:
                                 - message: only one of powerAction, bootDevice, virtualMediaAction,
-                                    or networkBootConfig can be specified
+                                    networkBootConfig, or secureBoot can be specified
                                   rule: '(has(self.powerAction) ? 1 : 0) + (has(self.bootDevice)
                                     ? 1 : 0) + (has(self.virtualMediaAction) ? 1 :
-                                    0) + (has(self.networkBootConfig) ? 1 : 0) ==
-                                    1'
+                                    0) + (has(self.networkBootConfig) ? 1 : 0) + (has(self.secureBoot)
+                                    ? 1 : 0) == 1'
+                              maxItems: 32
                               type: array
                           type: object
                         isoURL:
@@ -2713,49 +3056,16 @@ spec:
                 x-kubernetes-list-map-keys:
                 - name
                 x-kubernetes-list-type: map
-              templateInline:
-                description: |-
-                  TemplateInline is an inline Tinkerbell Template definition for this machine.
-                  Takes precedence over hardware annotations and cluster-level templates.
-                  Mutually exclusive with Tasks and TemplateRef.
-                  This field is deprecated; use tasks.
-                type: string
-              templateRef:
-                description: |-
-                  TemplateRef is a reference to an existing Tinkerbell Template object whose spec.data will
-                  be used as the template for this machine. Takes precedence over hardware annotations and
-                  cluster-level templates. Mutually exclusive with Tasks and TemplateInline.
-                  When Namespace is omitted, defaults to the Hardware's namespace.
-                  This field is deprecated; use tasks.
-                properties:
-                  name:
-                    description: Name is the name of the object.
-                    type: string
-                  namespace:
-                    description: Namespace is the namespace of the object.
-                    type: string
-                required:
-                - name
-                type: object
               vars:
                 additionalProperties:
                   type: string
                 description: |-
                   Vars are added to the machine's Workflow as spec.vars, unchanged. Tinkerbell renders them
                   with the Workflow's references and Hardware, and Tasks read them as
-                  {{ .workflow.spec.vars.<key> }}. They apply only to a machine provisioned from tasks.
+                  {{ .workflow.spec.vars.<key> }}.
                 maxProperties: 32
                 type: object
             type: object
-            x-kubernetes-validations:
-            - message: at most one of tasks, templateInline and templateRef may be
-                set
-              rule: '[has(self.tasks), has(self.templateInline), has(self.templateRef)].filter(x,
-                x).size() <= 1'
-            - message: references and vars apply to tasks and cannot be set with templateInline
-                or templateRef
-              rule: '!(has(self.references) || has(self.vars)) || !(has(self.templateInline)
-                || has(self.templateRef))'
           status:
             description: TinkerbellMachineStatus defines the observed state of TinkerbellMachine.
             properties:
@@ -2902,7 +3212,7 @@ spec:
               targetNamespace:
                 description: |-
                   TargetNamespace is the resolved namespace where Tinkerbell resources
-                  (Template, Workflow, Job) for this machine are created.
+                  (Task, Workflow, Job) for this machine are created.
                   It is computed once during hardware selection and persisted so that subsequent
                   reconcile loops (including deletion when the Hardware object may be gone) always
                   target the correct namespace without re-deriving it.

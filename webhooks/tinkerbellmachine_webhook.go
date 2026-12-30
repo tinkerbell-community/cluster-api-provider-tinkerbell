@@ -49,13 +49,15 @@ func (w *TinkerbellMachine) SetupWebhookWithManager(mgr ctrl.Manager) error {
 // ValidateCreate implements admission.Validator.
 func (w *TinkerbellMachine) ValidateCreate(_ context.Context, obj *infrastructurev1.TinkerbellMachine) (admission.Warnings, error) {
 	allErrs := validateMachineSpec(obj.Namespace, &obj.Spec)
+	allErrs = append(allErrs, validateTranslation(field.NewPath("spec"), obj, "")...)
 
-	return machineWarnings(&obj.Spec), aggregateObjErrors(obj.GroupVersionKind().GroupKind(), obj.Name, allErrs)
+	return translationWarnings(obj), aggregateObjErrors(obj.GroupVersionKind().GroupKind(), obj.Name, allErrs)
 }
 
 // ValidateUpdate implements admission.Validator.
 func (w *TinkerbellMachine) ValidateUpdate(_ context.Context, old *infrastructurev1.TinkerbellMachine, newTM *infrastructurev1.TinkerbellMachine) (admission.Warnings, error) {
 	allErrs := validateMachineSpec(newTM.Namespace, &newTM.Spec)
+	allErrs = append(allErrs, validateTranslation(field.NewPath("spec"), newTM, notTranslated(old))...)
 
 	if old.Spec.HardwareName != "" && newTM.Spec.HardwareName != old.Spec.HardwareName {
 		allErrs = append(allErrs, field.Forbidden(field.NewPath("spec", "hardwareName"), "is immutable once set"))
@@ -77,7 +79,7 @@ func (w *TinkerbellMachine) ValidateUpdate(_ context.Context, old *infrastructur
 		allErrs = append(allErrs, field.Forbidden(field.NewPath("spec", "interruptible"), "is immutable once hardware is selected"))
 	}
 
-	return machineWarnings(&newTM.Spec), aggregateObjErrors(newTM.GroupVersionKind().GroupKind(), newTM.Name, allErrs)
+	return translationWarnings(newTM), aggregateObjErrors(newTM.GroupVersionKind().GroupKind(), newTM.Name, allErrs)
 }
 
 // ValidateDelete implements admission.Validator.
@@ -104,13 +106,9 @@ func validateMachineConfig(path *field.Path, namespace string, config *infrastru
 		}
 	}
 
-	allErrs = append(allErrs, validateSource(path, config.Tasks, config.TemplateInline, config.TemplateRef)...)
+	allErrs = append(allErrs, validateSource(path, config.Tasks)...)
 	allErrs = append(allErrs, validateDeprovision(path.Child("deprovision"), config.Deprovision)...)
 	allErrs = append(allErrs, validateReferences(path, namespace, config)...)
 
 	return allErrs
-}
-
-func machineWarnings(spec *infrastructurev1.TinkerbellMachineSpec) admission.Warnings {
-	return deprecationWarnings(field.NewPath("spec"), spec.TemplateInline, spec.TemplateRef)
 }

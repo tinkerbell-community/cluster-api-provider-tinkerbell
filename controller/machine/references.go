@@ -33,7 +33,6 @@ const (
 	referenceNotRenderedReason      = "ReferenceNotRendered"
 	referenceOutsideNamespaceReason = "ReferenceOutsideNamespace"
 	referencesUnsupportedReason     = "ReferencesUnsupported"
-	referencesIgnoredReason         = "ReferencesIgnored"
 )
 
 var (
@@ -115,16 +114,4 @@ func (scope *machineReconcileScope) taskTemplateData(hw *tinkv2.Hardware) map[st
 	maps.Copy(data, scope.machineVariables(hw))
 
 	return data
-}
-
-// warnIgnoredReferences records that the machine's references and vars do nothing, because it
-// is provisioned from a template.
-func (scope *machineReconcileScope) warnIgnoredReferences() {
-	spec := scope.tinkerbellMachine.Spec
-	if len(spec.References) == 0 && len(spec.Vars) == 0 {
-		return
-	}
-
-	scope.warnf(referencesIgnoredReason,
-		"spec.references and spec.vars apply only to tasks; this machine is provisioned from a template")
 }

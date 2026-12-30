@@ -493,18 +493,14 @@ func (scope *machineReconcileScope) ensureDeletionWatch() error {
 	return nil
 }
 
-// removeDependencies removes the Template, Tasks and Workflow linked to the Machine/Hardware.
+// removeDependencies removes the Tasks and Workflow linked to the Machine/Hardware.
 func (scope *machineReconcileScope) removeDependencies() error {
 	return scope.removeDependenciesExcept(nil)
 }
 
-// removeDependenciesExcept removes the Template, the Tasks other than those named in keep, and
-// the provisioning Workflow of the machine.
+// removeDependenciesExcept removes the Tasks other than those named in keep, and the
+// provisioning Workflow of the machine.
 func (scope *machineReconcileScope) removeDependenciesExcept(keep map[string]bool) error {
-	if err := scope.removeTemplate(); err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("removing Template: %w", err)
-	}
-
 	if err := scope.removeTasks(keep); err != nil {
 		return fmt.Errorf("removing Tasks: %w", err)
 	}

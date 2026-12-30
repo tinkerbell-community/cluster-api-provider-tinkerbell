@@ -52,7 +52,7 @@ func roleAllows(role *rbacv1.ClusterRole, group, resource, verb string) bool {
 	return false
 }
 
-// A paused Cluster's machines drop their owner references from every Workflow, Task, Template and
+// A paused Cluster's machines drop their owner references from every Workflow, Task and
 // bmc Job they own, and take them back when it is unpaused. A kind the role does not let the
 // manager patch would keep the block-move annotation on the machine for good.
 func Test_Manager_role_allows_patching_what_a_move_releases(t *testing.T) {
@@ -63,7 +63,6 @@ func Test_Manager_role_allows_patching_what_a_move_releases(t *testing.T) {
 	for _, tc := range []struct{ group, resource string }{
 		{"tinkerbell.org", "workflows"},
 		{"tinkerbell.org", "tasks"},
-		{"tinkerbell.org", "templates"},
 		{"bmc.tinkerbell.org", "jobs"},
 	} {
 		t.Run(tc.resource, func(t *testing.T) {
@@ -91,7 +90,6 @@ func Test_Manager_role_satisfies_owner_reference_permission_enforcement(t *testi
 		{"infrastructure.cluster.x-k8s.io", "tinkerbellclusters", "delete"},
 		{"tinkerbell.org", "workflows", "delete"},
 		{"tinkerbell.org", "tasks", "delete"},
-		{"tinkerbell.org", "templates", "delete"},
 		{"bmc.tinkerbell.org", "jobs", "delete"},
 		{"ipam.cluster.x-k8s.io", "ipaddressclaims", "delete"},
 	} {

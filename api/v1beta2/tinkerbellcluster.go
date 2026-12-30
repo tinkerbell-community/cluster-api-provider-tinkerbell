@@ -21,15 +21,6 @@ import (
 	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 )
 
-// ObjectRef is a reference to a Kubernetes object by name and namespace.
-type ObjectRef struct {
-	// Name is the name of the object.
-	Name string `json:"name"`
-	// Namespace is the namespace of the object.
-	// +optional
-	Namespace string `json:"namespace,omitempty"`
-}
-
 const (
 	// ClusterFinalizer allows ReconcileTinkerbellCluster to clean up Tinkerbell resources before
 	// removing it from the apiserver.
@@ -37,7 +28,6 @@ const (
 )
 
 // TinkerbellClusterSpec defines the desired state of TinkerbellCluster.
-// +kubebuilder:validation:XValidation:rule="[has(self.tasks), has(self.templateInline), has(self.templateRef)].filter(x, x).size() <= 1",message="at most one of tasks, templateInline and templateRef may be set"
 type TinkerbellClusterSpec struct {
 	// ControlPlaneEndpoint is the address of the cluster control plane.
 	// When not set, it is populated from the owning Cluster's spec.
@@ -49,33 +39,14 @@ type TinkerbellClusterSpec struct {
 	ControlPlaneEndpoint *clusterv1.APIEndpoint `json:"controlPlaneEndpoint,omitempty,omitzero"`
 
 	// Tasks are the Tinkerbell v1alpha2 Tasks run in order to provision every machine in the
-	// cluster, each given inline or by reference. A machine's own tasks or template, or its
-	// Hardware's annotations, take precedence. Mutually exclusive with TemplateInline and
-	// TemplateRef.
-	//
+	// cluster, each given inline or by reference. A machine's own tasks, or its Hardware's
+	// annotation, take precedence.
 	// +optional
 	// +listType=map
 	// +listMapKey=name
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=32
 	Tasks []MachineTask `json:"tasks,omitempty"`
-
-	// TemplateInline is an inline Tinkerbell Template definition applied to all machines in the
-	// cluster. If a Machine specifies its own template, the Machine's template takes precedence.
-	// Mutually exclusive with Tasks and TemplateRef.
-	// This field is deprecated; use tasks.
-	//
-	// +optional
-	TemplateInline string `json:"templateInline,omitempty"`
-
-	// TemplateRef is a reference to an existing Tinkerbell Template object whose spec.data will
-	// be used as the template for all machines in the cluster. If a Machine specifies its own
-	// template, the Machine's template takes precedence. Mutually exclusive with Tasks and
-	// TemplateInline. When Namespace is omitted, defaults to the Hardware's namespace.
-	// This field is deprecated; use tasks.
-	//
-	// +optional
-	TemplateRef *ObjectRef `json:"templateRef,omitempty"`
 
 	// FailureDomains are the failure domains this cluster's machines can be placed in. They are
 	// reported in status.failureDomains, from where Cluster API offers them to control plane and

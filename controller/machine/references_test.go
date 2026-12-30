@@ -56,7 +56,7 @@ func Test_createWorkflow_sets_references_vars_and_machine_variables(t *testing.T
 	g := NewWithT(t)
 
 	hw := workflowTestHardware(false)
-	scope := workflowTestScope(g, "", hw)
+	scope := workflowTestScope(g, hw)
 	scope.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{inlineTask("install")}
 	scope.tinkerbellMachine.Spec.References = map[string]infrastructurev1.WorkflowReference{
 		"talos": talosReference("{{ .machine_namespace }}"),
@@ -93,7 +93,7 @@ func Test_createWorkflow_without_references_sets_none(t *testing.T) {
 	g := NewWithT(t)
 
 	hw := workflowTestHardware(false)
-	scope := workflowTestScope(g, "", hw)
+	scope := workflowTestScope(g, hw)
 	scope.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{inlineTask("install")}
 
 	g.Expect(scope.createWorkflow(hw)).To(Succeed())
@@ -148,7 +148,7 @@ func Test_createTaskWorkflow_reference_problems_create_nothing(t *testing.T) {
 			g := NewWithT(t)
 
 			hw := workflowTestHardware(false)
-			scope := workflowTestScope(g, "", hw)
+			scope := workflowTestScope(g, hw)
 			scope.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{inlineTask("install")}
 			scope.tinkerbellMachine.Spec.References = map[string]infrastructurev1.WorkflowReference{"talos": tt.ref}
 
@@ -174,7 +174,7 @@ func Test_references_need_the_workflow_in_the_machine_namespace(t *testing.T) {
 	g := NewWithT(t)
 
 	hw := workflowTestHardware(false)
-	scope := workflowTestScope(g, "", hw)
+	scope := workflowTestScope(g, hw)
 	scope.tinkerbellMachine.Namespace = "capi"
 	scope.machine.Namespace = "capi"
 	scope.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{inlineTask("install")}
@@ -198,7 +198,7 @@ func Test_createTaskWorkflow_external_tinkerbell(t *testing.T) {
 		g := NewWithT(t)
 
 		hw := workflowTestHardware(false)
-		scope := workflowTestScope(g, "", hw)
+		scope := workflowTestScope(g, hw)
 		scope.externalTinkerbell = true
 		scope.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{inlineTask("install")}
 		scope.tinkerbellMachine.Spec.References = map[string]infrastructurev1.WorkflowReference{"talos": talosReference("")}
@@ -213,7 +213,7 @@ func Test_createTaskWorkflow_external_tinkerbell(t *testing.T) {
 		g := NewWithT(t)
 
 		hw := workflowTestHardware(false)
-		scope := workflowTestScope(g, "", hw)
+		scope := workflowTestScope(g, hw)
 		scope.externalTinkerbell = true
 		scope.tinkerbellMachine.Spec.Tasks = []infrastructurev1.MachineTask{inlineTask("install")}
 		scope.tinkerbellMachine.Spec.Vars = map[string]string{"disk": "{{ (index .hardware.spec.storageDevices 0).name }}"}
@@ -221,25 +221,4 @@ func Test_createTaskWorkflow_external_tinkerbell(t *testing.T) {
 		g.Expect(scope.createWorkflow(hw)).To(Succeed())
 		g.Expect(getWorkflow(g, scope).Spec.Vars).To(HaveKeyWithValue("disk", scope.tinkerbellMachine.Spec.Vars["disk"]))
 	})
-}
-
-// A template from the cluster cannot use the machine's references, which Tinkerbell ignores in
-// v1alpha1 compatibility mode: the machine is provisioned exactly as before, and told why its
-// references did nothing.
-func Test_createWorkflow_template_source_ignores_references(t *testing.T) {
-	t.Parallel()
-	g := NewWithT(t)
-
-	hw := workflowTestHardware(false)
-	scope := workflowTestScope(g, "", hw)
-	scope.tinkerbellCluster.Spec.TemplateInline = talosTemplate
-	scope.tinkerbellMachine.Spec.References = map[string]infrastructurev1.WorkflowReference{"talos": talosReference("")}
-	scope.tinkerbellMachine.Spec.Vars = talosVars()
-
-	g.Expect(scope.createWorkflow(hw)).To(Succeed())
-
-	wf := getWorkflow(g, scope)
-	g.Expect(wf.Spec.References).To(BeEmpty())
-	g.Expect(wf.Spec.Vars).To(Equal(map[string]string{"device_1": wfAgent}), "the template's hardwareMap alone")
-	g.Expect(recordedEvents(scope)).To(ContainElement(ContainSubstring("Warning ReferencesIgnored")))
 }

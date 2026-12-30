@@ -21,7 +21,8 @@ const (
 // reuseTestScope returns the scope of a new machine that asks to reuse an installed image,
 // installs reuseImage and was given reuseAddress, and the Hardware it claimed as stored.
 func reuseTestScope(g Gomega, hw *tinkv2.Hardware, objects ...client.Object) (*machineReconcileScope, *tinkv2.Hardware) {
-	scope := workflowTestScope(g, talosTemplate, append([]client.Object{hw}, objects...)...)
+	scope := workflowTestScope(g, append([]client.Object{hw}, objects...)...)
+	scope.tinkerbellMachine.Spec.Tasks = talosTasks()
 	scope.tinkerbellMachine.Spec.ReuseInstalledImage = true
 	scope.tinkerbellMachine.Status.Addresses = []corev1.NodeAddress{{Type: corev1.NodeInternalIP, Address: reuseAddress}}
 	scope.machine.Annotations = map[string]string{MachineInstalledImageAnnotation: reuseImage}

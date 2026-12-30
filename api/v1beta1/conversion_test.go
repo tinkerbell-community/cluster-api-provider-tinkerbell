@@ -18,7 +18,9 @@ package v1beta1
 
 import (
 	"math/rand"
+	"strings"
 	"testing"
+	"text/template"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
@@ -45,23 +47,26 @@ func cleanMeta(obj metav1.Object) {
 	obj.SetManagedFields(nil)
 }
 
-// v1beta1FuzzerFuncs zeroes out v1beta1-only deprecated fields that cannot
-// survive a spoke→hub→spoke round-trip because they have no v1beta2 equivalent.
+// testFuncs are template functions a v1alpha1 Template in these tests uses.
+var testFuncs = template.FuncMap{"formatPartition": func(...any) string { return "" }}
+
+// conversionAnnotations are the annotations the conversions keep their data in.
+var conversionAnnotations = []string{dataAnnotation, infrav2.AnnotationV1Beta1, infrav2.AnnotationNotTranslated}
+
+// dropConversionAnnotations removes what the conversions recorded on obj, to compare the rest.
+func dropConversionAnnotations(obj metav1.Object) {
+	deleteAnnotations(obj, conversionAnnotations...)
+}
+
 func v1beta1FuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
 	return []interface{}{
-		func(spec *TinkerbellClusterSpec, c randfill.Continue) {
-			c.FillNoCustom(spec)
-			spec.ImageLookupFormat = ""
-			spec.ImageLookupBaseRegistry = ""
-			spec.ImageLookupOSDistro = ""
-			spec.ImageLookupOSVersion = ""
-		},
-		func(spec *TinkerbellMachineSpec, c randfill.Continue) {
-			c.FillNoCustom(spec)
-			spec.ImageLookupFormat = ""
-			spec.ImageLookupBaseRegistry = ""
-			spec.ImageLookupOSDistro = ""
-			spec.ImageLookupOSVersion = ""
+		// A Template reference names an object: its name is not empty, and neither it nor its
+		// namespace holds the "/" that separates them in infrav2.AnnotationTemplateRef.
+		func(r *ObjectRef, c randfill.Continue) {
+			c.FillNoCustom(r)
+
+			r.Name = "t" + strings.ReplaceAll(r.Name, "/", "")
+			r.Namespace = strings.ReplaceAll(r.Namespace, "/", "")
 		},
 		// A task Customboot is omitted from JSON when it has no operations (omitzero with
 		// an IsZero method), so an empty one reads back as nil, as it does from the API server.
@@ -71,14 +76,13 @@ func v1beta1FuzzerFuncs(_ runtimeserializer.CodecFactory) []interface{} {
 				b.Customboot = nil
 			}
 		},
-		func(res *TinkerbellMachineTemplateResource, c randfill.Continue) {
-			c.FillNoCustom(res)
-			res.Spec.ImageLookupFormat = ""
-			res.Spec.ImageLookupBaseRegistry = ""
-			res.Spec.ImageLookupOSDistro = ""
-			res.Spec.ImageLookupOSVersion = ""
-			res.Spec.HardwareName = ""
-			res.Spec.ProviderID = ""
+		// Boot options without anything are omitted as a whole (omitzero with an IsZero
+		// method), and so is their empty customboot.
+		func(b *infrav2.BootOptions, c randfill.Continue) {
+			c.FillNoCustom(b)
+			if b.Customboot != nil && b.Customboot.IsZero() {
+				b.Customboot = nil
+			}
 		},
 	}
 }
@@ -95,17 +99,14 @@ func TestFuzzyConversion(t *testing.T) {
 			cleanMeta(spoke)
 
 			hub := &infrav2.TinkerbellCluster{}
-			if err := ConvertClusterToHub(spoke, hub); err != nil {
+			if err := ConvertClusterToHub(spoke, hub, testFuncs); err != nil {
 				t.Fatalf("ConvertClusterToHub: %v", err)
 			}
 			result := &TinkerbellCluster{}
 			if err := ConvertClusterFromHub(result, hub); err != nil {
 				t.Fatalf("ConvertClusterFromHub: %v", err)
 			}
-			delete(result.Annotations, dataAnnotation)
-			if len(result.Annotations) == 0 {
-				result.Annotations = nil
-			}
+			dropConversionAnnotations(result)
 			if diff := cmp.Diff(spoke, result, cmpOpts); diff != "" {
 				t.Errorf("spoke-hub-spoke round-trip mismatch (-want +got):\n%s", diff)
 			}
@@ -124,13 +125,10 @@ func TestFuzzyConversion(t *testing.T) {
 				t.Fatalf("ConvertClusterFromHub: %v", err)
 			}
 			result := &infrav2.TinkerbellCluster{}
-			if err := ConvertClusterToHub(spoke, result); err != nil {
+			if err := ConvertClusterToHub(spoke, result, testFuncs); err != nil {
 				t.Fatalf("ConvertClusterToHub: %v", err)
 			}
-			delete(result.Annotations, dataAnnotation)
-			if len(result.Annotations) == 0 {
-				result.Annotations = nil
-			}
+			dropConversionAnnotations(result)
 			if diff := cmp.Diff(hub, result, cmpOpts); diff != "" {
 				t.Errorf("hub-spoke-hub round-trip mismatch (-want +got):\n%s", diff)
 			}
@@ -145,17 +143,14 @@ func TestFuzzyConversion(t *testing.T) {
 			cleanMeta(spoke)
 
 			hub := &infrav2.TinkerbellMachine{}
-			if err := ConvertMachineToHub(spoke, hub); err != nil {
+			if err := ConvertMachineToHub(spoke, hub, testFuncs); err != nil {
 				t.Fatalf("ConvertMachineToHub: %v", err)
 			}
 			result := &TinkerbellMachine{}
 			if err := ConvertMachineFromHub(result, hub); err != nil {
 				t.Fatalf("ConvertMachineFromHub: %v", err)
 			}
-			delete(result.Annotations, dataAnnotation)
-			if len(result.Annotations) == 0 {
-				result.Annotations = nil
-			}
+			dropConversionAnnotations(result)
 			if diff := cmp.Diff(spoke, result, cmpOpts); diff != "" {
 				t.Errorf("spoke-hub-spoke round-trip mismatch (-want +got):\n%s", diff)
 			}
@@ -174,13 +169,10 @@ func TestFuzzyConversion(t *testing.T) {
 				t.Fatalf("ConvertMachineFromHub: %v", err)
 			}
 			result := &infrav2.TinkerbellMachine{}
-			if err := ConvertMachineToHub(spoke, result); err != nil {
+			if err := ConvertMachineToHub(spoke, result, testFuncs); err != nil {
 				t.Fatalf("ConvertMachineToHub: %v", err)
 			}
-			delete(result.Annotations, dataAnnotation)
-			if len(result.Annotations) == 0 {
-				result.Annotations = nil
-			}
+			dropConversionAnnotations(result)
 			if diff := cmp.Diff(hub, result, cmpOpts); diff != "" {
 				t.Errorf("hub-spoke-hub round-trip mismatch (-want +got):\n%s", diff)
 			}
@@ -195,17 +187,14 @@ func TestFuzzyConversion(t *testing.T) {
 			cleanMeta(spoke)
 
 			hub := &infrav2.TinkerbellMachineTemplate{}
-			if err := ConvertMachineTemplateToHub(spoke, hub); err != nil {
+			if err := ConvertMachineTemplateToHub(spoke, hub, testFuncs); err != nil {
 				t.Fatalf("ConvertMachineTemplateToHub: %v", err)
 			}
 			result := &TinkerbellMachineTemplate{}
 			if err := ConvertMachineTemplateFromHub(result, hub); err != nil {
 				t.Fatalf("ConvertMachineTemplateFromHub: %v", err)
 			}
-			delete(result.Annotations, dataAnnotation)
-			if len(result.Annotations) == 0 {
-				result.Annotations = nil
-			}
+			dropConversionAnnotations(result)
 			if diff := cmp.Diff(spoke, result, cmpOpts); diff != "" {
 				t.Errorf("spoke-hub-spoke round-trip mismatch (-want +got):\n%s", diff)
 			}
@@ -224,13 +213,10 @@ func TestFuzzyConversion(t *testing.T) {
 				t.Fatalf("ConvertMachineTemplateFromHub: %v", err)
 			}
 			result := &infrav2.TinkerbellMachineTemplate{}
-			if err := ConvertMachineTemplateToHub(spoke, result); err != nil {
+			if err := ConvertMachineTemplateToHub(spoke, result, testFuncs); err != nil {
 				t.Fatalf("ConvertMachineTemplateToHub: %v", err)
 			}
-			delete(result.Annotations, dataAnnotation)
-			if len(result.Annotations) == 0 {
-				result.Annotations = nil
-			}
+			dropConversionAnnotations(result)
 			if diff := cmp.Diff(hub, result, cmpOpts); diff != "" {
 				t.Errorf("hub-spoke-hub round-trip mismatch (-want +got):\n%s", diff)
 			}
@@ -269,7 +255,7 @@ func TestTasksSurviveRoundTrip(t *testing.T) {
 		}
 
 		got := &infrav2.TinkerbellMachine{}
-		if err := ConvertMachineToHub(spoke, got); err != nil {
+		if err := ConvertMachineToHub(spoke, got, testFuncs); err != nil {
 			t.Fatalf("ConvertMachineToHub: %v", err)
 		}
 
@@ -290,7 +276,7 @@ func TestTasksSurviveRoundTrip(t *testing.T) {
 		}
 
 		got := &infrav2.TinkerbellMachineTemplate{}
-		if err := ConvertMachineTemplateToHub(spoke, got); err != nil {
+		if err := ConvertMachineTemplateToHub(spoke, got, testFuncs); err != nil {
 			t.Fatalf("ConvertMachineTemplateToHub: %v", err)
 		}
 
@@ -311,7 +297,7 @@ func TestTasksSurviveRoundTrip(t *testing.T) {
 		}
 
 		got := &infrav2.TinkerbellCluster{}
-		if err := ConvertClusterToHub(spoke, got); err != nil {
+		if err := ConvertClusterToHub(spoke, got, testFuncs); err != nil {
 			t.Fatalf("ConvertClusterToHub: %v", err)
 		}
 
@@ -357,7 +343,7 @@ func TestReferencesAndVarsSurviveRoundTrip(t *testing.T) {
 		}
 
 		got := &infrav2.TinkerbellMachine{}
-		if err := ConvertMachineToHub(spoke, got); err != nil {
+		if err := ConvertMachineToHub(spoke, got, testFuncs); err != nil {
 			t.Fatalf("ConvertMachineToHub: %v", err)
 		}
 
@@ -380,7 +366,7 @@ func TestReferencesAndVarsSurviveRoundTrip(t *testing.T) {
 		}
 
 		got := &infrav2.TinkerbellMachineTemplate{}
-		if err := ConvertMachineTemplateToHub(spoke, got); err != nil {
+		if err := ConvertMachineTemplateToHub(spoke, got, testFuncs); err != nil {
 			t.Fatalf("ConvertMachineTemplateToHub: %v", err)
 		}
 
@@ -402,7 +388,7 @@ func TestProvisioningAttemptsSurviveRoundTrip(t *testing.T) {
 	}
 
 	got := &infrav2.TinkerbellMachine{}
-	if err := ConvertMachineToHub(spoke, got); err != nil {
+	if err := ConvertMachineToHub(spoke, got, testFuncs); err != nil {
 		t.Fatalf("ConvertMachineToHub: %v", err)
 	}
 
@@ -430,7 +416,7 @@ func TestFailureDomainsSurviveRoundTrip(t *testing.T) {
 		}
 
 		got := &infrav2.TinkerbellCluster{}
-		if err := ConvertClusterToHub(spoke, got); err != nil {
+		if err := ConvertClusterToHub(spoke, got, testFuncs); err != nil {
 			t.Fatalf("ConvertClusterToHub: %v", err)
 		}
 
@@ -455,7 +441,7 @@ func TestFailureDomainsSurviveRoundTrip(t *testing.T) {
 		}
 
 		got := &infrav2.TinkerbellMachine{}
-		if err := ConvertMachineToHub(spoke, got); err != nil {
+		if err := ConvertMachineToHub(spoke, got, testFuncs); err != nil {
 			t.Fatalf("ConvertMachineToHub: %v", err)
 		}
 
@@ -484,7 +470,7 @@ func TestInterruptibleSurvivesRoundTrip(t *testing.T) {
 		}
 
 		got := &infrav2.TinkerbellMachine{}
-		if err := ConvertMachineToHub(spoke, got); err != nil {
+		if err := ConvertMachineToHub(spoke, got, testFuncs); err != nil {
 			t.Fatalf("ConvertMachineToHub: %v", err)
 		}
 
@@ -509,7 +495,7 @@ func TestInterruptibleSurvivesRoundTrip(t *testing.T) {
 		}
 
 		got := &infrav2.TinkerbellMachineTemplate{}
-		if err := ConvertMachineTemplateToHub(spoke, got); err != nil {
+		if err := ConvertMachineTemplateToHub(spoke, got, testFuncs); err != nil {
 			t.Fatalf("ConvertMachineTemplateToHub: %v", err)
 		}
 
@@ -534,7 +520,7 @@ func TestMachineTemplateStatusSurvivesRoundTrip(t *testing.T) {
 	}
 
 	got := &infrav2.TinkerbellMachineTemplate{}
-	if err := ConvertMachineTemplateToHub(spoke, got); err != nil {
+	if err := ConvertMachineTemplateToHub(spoke, got, testFuncs); err != nil {
 		t.Fatalf("ConvertMachineTemplateToHub: %v", err)
 	}
 
@@ -555,7 +541,7 @@ func TestNodeLabelSyncSurvivesRoundTrip(t *testing.T) {
 	}
 
 	got := &infrav2.TinkerbellCluster{}
-	if err := ConvertClusterToHub(spoke, got); err != nil {
+	if err := ConvertClusterToHub(spoke, got, testFuncs); err != nil {
 		t.Fatalf("ConvertClusterToHub: %v", err)
 	}
 
@@ -581,7 +567,7 @@ func TestDeprovisionSurvivesRoundTrip(t *testing.T) {
 		}
 
 		got := &infrav2.TinkerbellMachine{}
-		if err := ConvertMachineToHub(spoke, got); err != nil {
+		if err := ConvertMachineToHub(spoke, got, testFuncs); err != nil {
 			t.Fatalf("ConvertMachineToHub: %v", err)
 		}
 
@@ -602,7 +588,7 @@ func TestDeprovisionSurvivesRoundTrip(t *testing.T) {
 		}
 
 		got := &infrav2.TinkerbellMachineTemplate{}
-		if err := ConvertMachineTemplateToHub(spoke, got); err != nil {
+		if err := ConvertMachineTemplateToHub(spoke, got, testFuncs); err != nil {
 			t.Fatalf("ConvertMachineTemplateToHub: %v", err)
 		}
 

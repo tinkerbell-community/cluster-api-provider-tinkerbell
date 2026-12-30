@@ -16,6 +16,28 @@ limitations under the License.
 
 package v1beta2
 
+const (
+	// AnnotationV1Beta1 is set on an object written through v1beta1 to the v1beta1 data it has no
+	// field for, such as the Tinkerbell v1alpha1 Template its tasks were converted from, so that
+	// the object reads back through v1beta1 as it was written. It belongs to the conversion: do
+	// not edit it.
+	AnnotationV1Beta1 = "conversion.infrastructure.cluster.x-k8s.io/v1beta1"
+
+	// AnnotationTemplateRef is set on a TinkerbellCluster written through v1beta1 with a
+	// templateOverrideRef, to the Tinkerbell v1alpha1 Template it names: <name>, or
+	// <namespace>/<name>. v1beta2 has no field for a Template. Machines of the cluster that have
+	// no tasks of their own run the Tasks Tinkerbell translated that Template to, which are
+	// Tinkerbell v1alpha2 objects; CAPT never reads the Template. The cluster's own tasks win
+	// over it.
+	AnnotationTemplateRef = "infrastructure.cluster.x-k8s.io/v1beta1-template-ref"
+
+	// AnnotationNotTranslated is set on an object written through v1beta1 whose Tinkerbell
+	// v1alpha1 Template has no v1alpha2 form, to the reason why, such as a Template whose
+	// structure depends on templating. Such an object has no tasks, and the validating webhooks
+	// reject the write that makes it so.
+	AnnotationNotTranslated = "infrastructure.cluster.x-k8s.io/v1alpha2-translation"
+)
+
 // Hub marks TinkerbellCluster as the hub (storage) version for conversion.
 func (*TinkerbellCluster) Hub() {}
 
