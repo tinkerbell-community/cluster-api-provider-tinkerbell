@@ -179,8 +179,8 @@ conversion between versions.
 
 | v1beta1 Field | v1beta2 Field | Notes |
 |---|---|---|
-| `templateOverride` | `tasks` | The Template's tasks as inline Tasks; the Template text is kept in a conversion annotation and reads back while the tasks are unchanged. Up to v0.14: `templateInline` |
-| `templateOverrideRef` | *(annotation)* | `infrastructure.cluster.x-k8s.io/v1beta1-template-ref`. Up to v0.14: `templateRef` |
+| `templateOverride` | `tasks` | The Template's tasks as inline Tasks; the Template text is kept in a conversion annotation and reads back while the tasks are unchanged. |
+| `templateOverrideRef` | *(annotation)* | `infrastructure.cluster.x-k8s.io/v1beta1-template-ref` |
 | `bootOptions` (`v1alpha1` boot mode, `custombootConfig`) | `bootOptions` (`v1alpha2` boot mode, `customboot`) | Converted; the `v1beta1` form is kept in a conversion annotation when it does not convert back |
 | *(none)* | `tasks` | Tasks written through v1beta2 are kept in a conversion annotation, so a v1beta1 round trip preserves them |
 | `status.instanceStatus` | `status.state` | Renamed, same underlying type |
@@ -222,67 +222,15 @@ controllers work with, describes provisioning in Tinkerbell `v1alpha2` terms onl
 `v1alpha1` content is accepted through CAPT's `v1beta1` version alone and converted by its
 conversion webhook.
 
-### Removed from v1beta2
+### Removed
 
 | Removed | Use instead |
 |---|---|
-| `templateInline`, `templateRef` on TinkerbellMachine, TinkerbellMachineTemplate, TinkerbellMachinePool(Template), TinkerbellCluster(Template) | `tasks` |
-| `bootOptions.custombootConfig` (`v1alpha1` bmc actions), boot mode `iso` | `bootOptions.customboot` (`preOperations`, `postOperations`), boot mode `isoboot` |
 | Hardware annotation `hardware.tinkerbell.org/capt-template-override` | `hardware.tinkerbell.org/capt-task-refs` |
 | Workflows in `v1alpha1` compatibility mode, and the Template CAPT created for them | Every Workflow runs Tasks |
 | Rewriting of inline Task template paths from the fork's v0.28 `v1alpha2` shape | Write Tinkerbell's current `v1alpha2` paths |
 
 The manager no longer has, or needs, any permission on `templates`.
-
-### Before you upgrade
-
-A CRD field that is removed is dropped from stored objects when they are next read: an object
-that still sets `templateInline`, `templateRef` or `bootOptions.custombootConfig` has lost them
-after the upgrade, and new machines from an object without a provisioning source fail with
-`no tasks found` (the TinkerbellMachine's `Provisioned` condition says so, with reason
-`WorkflowNotCreated`). Machines that are already provisioned are not affected.
-
-This includes what was written through `v1beta1`. Since v0.7 CAPT stores every object as
-`v1beta2`, and up to v0.14 it stored a `v1beta1` `templateOverride` as `templateInline`, a
-`templateOverrideRef` as `templateRef` and `custombootConfig` as it was. Those objects lose the
-fields in the same way, and read back without them in `v1beta1` too: the `v1beta1` conversion
-described above applies to what is written through `v1beta1` from v0.15 on, not to what v0.14
-stored.
-
-With v0.14 (or any release from v0.10 on) still installed:
-
-1. Find what uses the removed fields:
-
-   ```sh
-   for kind in tinkerbellclusters tinkerbellmachinetemplates tinkerbellmachinepools tinkerbellmachinepooltemplates tinkerbellclustertemplates; do
-     kubectl get "$kind" -A -o json | jq -r '.items[] | (.spec.template.spec // .spec) as $s
-       | select($s.templateInline or $s.templateRef or $s.bootOptions.custombootConfig or $s.bootOptions.bootMode == "iso")
-       | "\(.kind) \(.metadata.namespace)/\(.metadata.name)"'
-   done
-   kubectl get hardware -A -o json | jq -r '.items[]
-     | select(.metadata.annotations["hardware.tinkerbell.org/capt-template-override"]) | "\(.metadata.namespace)/\(.metadata.name)"'
-   ```
-
-2. Replace each with `tasks` (see
-   [From a template to tasks](QUICK-START.md#from-a-template-to-tasks)). A TinkerbellCluster and
-   a TinkerbellMachinePool can be edited in place. A TinkerbellMachineTemplate is immutable:
-   create a new one and point the MachineDeployment, control plane or ClusterClass at it, which
-   rolls the machines out unless your bootstrap provider updates them in place.
-3. Replace the Hardware annotation with `hardware.tinkerbell.org/capt-task-refs`, naming Tasks.
-4. Rewrite `bootOptions.custombootConfig` as `bootOptions.customboot`, and boot mode `iso` as
-   `isoboot`. Every action has an operation: `oneTimeBootDeviceAction` is a `bootDevice`
-   without `persistent`, and `secureBoot` keeps its name with `enabled`, `policy`, `resetKeys`
-   and `certificateImport`.
-
-If you keep `v1beta1` manifests and would rather not rewrite them, applying them again after
-the upgrade does the same for what can be edited: the conversion webhook turns a
-TinkerbellCluster's `templateOverride` into `tasks`, and remembers a `templateOverrideRef`, as
-described above. It does not help a TinkerbellMachineTemplate that was upgraded with the
-removed fields: its spec is immutable, so the apply is refused. Apply the manifest under a new
-name and point the MachineDeployment, control plane or ClusterClass at that.
-
-Objects still stored as `v1beta1` (created before v0.7 on a cluster that never ran v0.14, whose
-migrator rewrote them) need nothing: they are converted when read.
 
 ### Tinkerbell
 

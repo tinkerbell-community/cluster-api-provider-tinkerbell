@@ -433,11 +433,8 @@ warning on the `TinkerbellMachine`: `TaskNotFound` for each Task that does not e
 
 ##### From a template to tasks
 
-`v1beta2` has no `templateInline` or `templateRef` (they were removed in v0.15, with the
-template override Hardware annotation; see
-[What Changed in v0.15.x](COMPATIBILITY.md#what-changed-in-v015x-tasks-only)). To move a
-Tinkerbell `v1alpha1` template to `tasks`, make each template task an entry with `taskInline`,
-and:
+To move a Tinkerbell `v1alpha1` template to `tasks`, make each template task an entry with
+`taskInline`, and:
 
 | `v1alpha1` template | `taskInline` |
 |---|---|
